@@ -62,39 +62,51 @@ func (f Frequency[K]) withCount(
 	return f
 }
 
+func lookupCount[K comparable](
+	counts R.Record[K, int],
+	key K,
+) int {
+	return F.Pipe2(
+		counts,
+		R.Lookup[int](key),
+		O.GetOrElse(F.Constant(1)),
+	)
+}
+
 // Non-reflexive keys such as NaN never match a map lookup.
 // Each occurrence is a distinct group of one.
 func frequency[K comparable](
 	counts R.Record[K, int],
 	key K,
 ) Frequency[K] {
+	n := lookupCount(counts, key)
 	return F.Pipe2(
 		Frequency[K]{},
 		L.MakeLens(Frequency[K].value, Frequency[K].withValue).
 			Set(key),
 		L.MakeLens(Frequency[K].count, Frequency[K].withCount).
-			Set(
-				F.Pipe2(
-					counts,
-					R.Lookup[int](key),
-					O.GetOrElse(F.Constant(1)),
-				),
-			),
+			Set(n),
+	)
+}
+
+func rankWithCounts[K comparable](
+	keys []K,
+	counts R.Record[K, int],
+) []Frequency[K] {
+	return F.Pipe3(
+		keys,
+		A.StrictUniq[K],
+		A.Map(F.Bind1st(frequency[K], counts)),
+		A.Sort(Desc(Frequency[K].count)),
 	)
 }
 
 // rank counts each projected key and preserves first appearance on ties.
 func rank[K comparable](keys []K) []Frequency[K] {
-	return F.Pipe3(
+	return F.Pipe2(
 		keys,
-		A.StrictUniq[K],
-		A.Map(
-			F.Bind1st(
-				frequency[K],
-				F.Pipe1(keys, CountBy(F.Identity[K])),
-			),
-		),
-		A.Sort(Desc(Frequency[K].count)),
+		CountBy(F.Identity[K]),
+		F.Bind1st(rankWithCounts[K], keys),
 	)
 }
 

@@ -61,6 +61,13 @@ func expand[X, Y any](lookup func(X) []Y, x X) []Joined[X, Y] {
 	)
 }
 
+func indexRight[Y any, K comparable](
+	right []Y,
+	rightKey func(Y) K,
+) R.Record[K, []Y] {
+	return F.Pipe1(right, GroupBy(rightKey))
+}
+
 // InnerJoin indexes right once, keeping every matching pair in
 // left order, then right order. Rebuild it when right changes.
 func InnerJoin[X, Y any, K comparable](
@@ -68,16 +75,12 @@ func InnerJoin[X, Y any, K comparable](
 	leftKey func(X) K,
 	rightKey func(Y) K,
 ) func([]X) []Joined[X, Y] {
-	return A.Chain(F.Bind1st(
-		expand[X, Y],
-		F.Flow2(
-			leftKey,
-			F.Bind1st(
-				matches[K, Y],
-				F.Pipe1(right, GroupBy(rightKey)),
-			),
-		),
-	))
+	idx := indexRight(right, rightKey)
+	return F.Pipe2(
+		F.Flow2(leftKey, F.Bind1st(matches[K, Y], idx)),
+		F.Curry2(expand[X, Y]),
+		A.Chain[X, Joined[X, Y]],
+	)
 }
 
 // LeftJoin follows InnerJoin's order and indexing rules. Each
@@ -87,17 +90,17 @@ func LeftJoin[X, Y any, K comparable](
 	leftKey func(X) K,
 	rightKey func(Y) K,
 ) func([]X) []Joined[X, O.Option[Y]] {
-	return A.Chain(F.Bind1st(expand[X, O.Option[Y]],
+	idx := indexRight(right, rightKey)
+	return F.Pipe2(
 		F.Flow3(
 			leftKey,
-			F.Bind1st(
-				matches[K, Y],
-				F.Pipe1(right, GroupBy(rightKey)),
-			),
+			F.Bind1st(matches[K, Y], idx),
 			A.Match(
 				F.Constant(A.Of(O.None[Y]())),
 				A.Map(O.Some[Y]),
 			),
 		),
-	))
+		F.Curry2(expand[X, O.Option[Y]]),
+		A.Chain[X, Joined[X, O.Option[Y]]],
+	)
 }

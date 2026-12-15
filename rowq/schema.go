@@ -287,15 +287,12 @@ func decoderFor(
 	cfg config,
 	f reflect.StructField,
 ) E.Either[error, decoder] {
-	return F.Pipe2(
+	col := columnName(f)
+	return F.Pipe3(
 		f.Type,
-		F.Pipe1(
-			isPointer,
-			P.Fold(resolveParser, F.Bind1st(pointerParser, cfg)),
-		),
-		E.MapLeft[decoder](
-			FPERR.OnError("column %q", columnName(f)),
-		),
+		E.FromPredicate(isPointer, F.Identity[reflect.Type]),
+		E.Fold(resolveParser, F.Bind1st(pointerParser, cfg)),
+		E.MapLeft[decoder](FPERR.OnError("column %q", col)),
 	)
 }
 
@@ -332,11 +329,24 @@ func locate(names []string, c column) E.Either[error, int] {
 	)
 }
 
+func columnCountAllowed(cfg config) P.Predicate[[]column] {
+	allowExtra := extra.Get(cfg)
+	return F.Pipe4(
+		cfg,
+		headers.Get,
+		A.Size[string],
+		predarrays.LenEq[column],
+		P.Or(F.Constant1[[]column](allowExtra)),
+	)
+}
+
 // compile binds the schema once and returns a typed row decoder.
 func compile[T any](
 	fieldPos func(int) (int, int),
 	cfg config,
 ) E.Either[error, rowDecoder[T]] {
+	allowCols := columnCountAllowed(cfg)
+	hdrs := headers.Get(cfg)
 	return F.Pipe8(
 		cfg,
 		headers.Get,
@@ -345,16 +355,7 @@ func compile[T any](
 			F.Constant1[[]string](schema(reflect.TypeFor[T]())),
 		),
 		E.Chain(E.TraverseArray(F.Bind1st(bindColumn, cfg))),
-		E.FilterOrElse(
-			F.Pipe4(
-				cfg,
-				headers.Get,
-				A.Size[string],
-				predarrays.LenEq[column],
-				P.Or(F.Constant1[[]column](extra.Get(cfg))),
-			),
-			F.Bind1st(unexpected, headers.Get(cfg)),
-		),
+		E.FilterOrElse(allowCols, F.Bind1st(unexpected, hdrs)),
 		E.Map[error](A.Map(F.Bind1st(makeRowStep, fieldPos))),
 		E.Map[error](makeRowPlan[T]),
 		E.Map[error](F.Curry2(decode[T])),
@@ -373,10 +374,9 @@ func unexpected(names []string, cols []column) error {
 
 // hasColumn compares mapped column names with the candidate header.
 func hasColumn(cols []column, label string) bool {
-	return F.Pipe2(
+	return F.Pipe1(
 		cols,
-		A.Map(name.Get),
-		F.Pipe2(label, predord.StrEq, A.Any[string]),
+		A.Any(F.Flow2(name.Get, predord.StrEq(label))),
 	)
 }
 
@@ -389,11 +389,12 @@ func conversionError(c column, err error) error {
 	pos := position.Get(c)
 	fieldPos := colPos.Get(c)
 	line, _ := fieldPos(pos)
+	col := name.Get(c)
 	return F.Pipe5(
 		CellError{},
 		lineNumber.Set(line),
 		fieldNumber.Set(N.Inc(pos)),
-		F.Pipe2(c, name.Get, fieldName.Set),
+		fieldName.Set(col),
 		cause.Set(err),
 		F.Ref[CellError],
 	)
