@@ -3,8 +3,8 @@
 // with fp-go's Pipe and Flow and can be reused on other slices.
 // Results are shallow copies. Group keys use Go map equality.
 //
-// ReadCSV and ReadFile return Either. LoadFile defers opening the
-// file and decoding its rows until the IOEither runs.
+// ReadCSV defers opening the file and decoding its rows until
+// the returned IOEither runs.
 package rowq
 
 import (

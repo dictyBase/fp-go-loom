@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,16 +32,43 @@ type (
 
 func itemName(v item) string { return v.Name }
 func number(v item) small    { return v.N }
-func readItems(s string) E.Either[error, []item] {
-	return Q.ReadCSV[item](strings.NewReader(s))
+
+func csvPath(t *testing.T) string {
+	return F.Pipe2(
+		t,
+		(*testing.T).TempDir,
+		FILE.Join("items.csv"),
+	)
+}
+
+// fixture exercises the public file API with a fresh input per case.
+func fixture[T any](
+	t *testing.T,
+	data string,
+	opts ...Q.Option,
+) E.Either[error, []T] {
+	t.Helper()
+	path := csvPath(t)
+	return F.Pipe3(
+		[]byte(data),
+		IOEF.WriteFile(path, 0o600),
+		IOE.ChainTo[[]byte](Q.ReadCSV[T](path, opts...)),
+		ioeutils.ToEither[error, []T],
+	)
+}
+
+func readItems(
+	t *testing.T,
+	data string,
+) E.Either[error, []item] {
+	return fixture[item](t, data)
 }
 
 func TestReadCSV(t *testing.T) {
 	t.Parallel()
-	rows := Q.ReadCSV[item](
-		strings.NewReader(
-			"\ufeff\"n\",Name,extra\r\n2,\"a,b\",x\r\n3,\"two\nlines\",x\r\n",
-		),
+	rows := fixture[item](
+		t,
+		"\ufeff\"n\",Name,extra\r\n2,\"a,b\",x\r\n3,\"two\nlines\",x\r\n",
 		Q.AllowExtraColumns(),
 	)
 	require.Equal(
@@ -60,7 +86,7 @@ func TestReadCSV(t *testing.T) {
 		E.Of[error](0),
 		F.Pipe2(
 			"Name,n\n",
-			readItems,
+			F.Bind1st(readItems, t),
 			E.Map[error](A.Size[item]),
 		),
 	)
@@ -95,8 +121,7 @@ func TestHeaderlessTSV(t *testing.T) {
 		"8\tfalse\tNA\t2026-01-01T00:00:00Z\tna\n" +
 		"9\ttrue\t0\t2027-01-01T00:00:00Z\t\"a\n#b\"\n" +
 		"10\ttrue\t\t2028-01-01T00:00:00Z\t"
-	rows := Q.ReadCSV[hit](
-		strings.NewReader(data),
+	rows := fixture[hit](t, data,
 		Q.WithHeaders("ID", "Active", "Score", "When", "Note"),
 		Q.WithDelimiter(
 			';',
@@ -159,29 +184,32 @@ func TestBadHeaders(t *testing.T) {
 			"Name,N",
 		),
 		A.Map(
-			readItems,
+			F.Bind1st(readItems, t),
 		),
 		A.Any(E.IsRight[error, []item]),
 	))
 	require.True(
 		t,
 		E.IsLeft(
-			Q.ReadCSV[item](
-				strings.NewReader(""),
+			fixture[item](t, "",
 				Q.WithHeaders(),
 			),
 		),
 	)
 	require.ErrorIs(
 		t,
-		F.Pipe2("Name,n\nx", readItems, E.ToError[[]item]),
+		F.Pipe2(
+			"Name,n\nx",
+			F.Bind1st(readItems, t),
+			E.ToError[[]item],
+		),
 		csv.ErrFieldCount,
 	)
 	require.ErrorIs(
 		t,
 		F.Pipe2(
 			"Name,n\n\"broken,1",
-			readItems,
+			F.Bind1st(readItems, t),
 			E.ToError[[]item],
 		),
 		csv.ErrQuote,
@@ -189,8 +217,7 @@ func TestBadHeaders(t *testing.T) {
 	require.ErrorIs(
 		t,
 		E.ToError(
-			Q.ReadCSV[item](
-				strings.NewReader("Name,n\nx,NA"),
+			fixture[item](t, "Name,n\nx,NA",
 				Q.WithNullValues("NA"),
 			),
 		),
@@ -208,29 +235,29 @@ func TestSchema(t *testing.T) {
 	type nested struct{ A **int }
 	require.True(
 		t,
-		E.IsLeft(Q.ReadCSV[duplicate](strings.NewReader("A"))),
+		E.IsLeft(fixture[duplicate](t, "A")),
 	)
 	require.True(
 		t,
-		E.IsLeft(Q.ReadCSV[invalid](strings.NewReader("A"))),
+		E.IsLeft(fixture[invalid](t, "A")),
 	)
 	require.True(
 		t,
-		E.IsLeft(Q.ReadCSV[nested](strings.NewReader("A"))),
+		E.IsLeft(fixture[nested](t, "A")),
 	)
 	require.True(
 		t,
-		E.IsLeft(Q.ReadCSV[int](strings.NewReader("A"))),
+		E.IsLeft(fixture[int](t, "A")),
 	)
 	require.True(
 		t,
-		E.IsLeft(Q.ReadCSV[struct{}](strings.NewReader("A"))),
+		E.IsLeft(fixture[struct{}](t, "A")),
 	)
 }
 
 func TestCellError(t *testing.T) {
 	t.Parallel()
-	result := readItems("Name,n\nx,1\n\"a\nb\",128")
+	result := readItems(t, "Name,n\nx,1\n\"a\nb\",128")
 	var cell *Q.CellError
 	require.ErrorAs(t, E.ToError(result), &cell)
 	require.ErrorIs(t, E.ToError(result), strconv.ErrRange)
@@ -248,32 +275,17 @@ func TestDecoderEOF(t *testing.T) {
 	t.Parallel()
 	type row struct{ Value eofValue }
 	var cell *Q.CellError
-	result := Q.ReadCSV[row](strings.NewReader("Value\nx"))
+	result := fixture[row](t, "Value\nx")
 	require.ErrorAs(t, E.ToError(result), &cell)
 	require.ErrorIs(t, E.ToError(result), io.EOF)
 }
 
-func TestReadFile(t *testing.T) {
+// Construct the read before the file exists. Run it again after
+// each write to catch both eager reads and cached results.
+func TestReadCSVReopensFile(t *testing.T) {
 	t.Parallel()
-	require.ErrorIs(
-		t,
-		E.ToError(Q.ReadFile[item]("testdata/missing.csv")),
-		os.ErrNotExist,
-	)
-	require.Equal(
-		t,
-		E.Of[error](5),
-		F.Pipe1(
-			Q.ReadFile[annotation](annotations),
-			E.Map[error](A.Size[annotation]),
-		),
-	)
-}
-
-// checkReopen builds the load before the file exists and repeats
-// it after each write to verify that successful rows are not cached.
-func checkReopen(t *testing.T, path string) {
-	load := Q.LoadFile[item](path)
+	path := csvPath(t)
+	load := Q.ReadCSV[item](path)
 	require.ErrorIs(
 		t,
 		F.Pipe2(
@@ -306,13 +318,5 @@ func checkReopen(t *testing.T, path string) {
 			E.ToError[[]item],
 		),
 		strconv.ErrSyntax,
-	)
-}
-
-func TestLoadFile(t *testing.T) {
-	t.Parallel()
-	checkReopen(
-		t,
-		F.Pipe2(t, (*testing.T).TempDir, FILE.Join("items.csv")),
 	)
 }
