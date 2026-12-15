@@ -12,12 +12,17 @@ and IOEither/Either conversion.
 
 - [Prerequisites](#prerequisites)
 - [Install](#install)
-- [Packages](#packages)
 - [Usage](#usage)
   - [Arrays](#arrays)
-  - [Typed row queries](#typed-row-queries)
   - [Endomorphism builders](#endomorphism-builders)
   - [Strings](#strings)
+  - [Typed row queries (rowq)](#typed-row-queries-rowq)
+    - [Read CSV](#read-csv)
+    - [Read options](#read-options)
+    - [Cell types and CellError](#cell-types-and-cellerror)
+    - [Group and aggregate](#group-and-aggregate)
+    - [Order, distinct, and take](#order-distinct-and-take)
+    - [Joins](#joins)
   - [Either & error handling](#either--error-handling)
   - [IOEither bridge](#ioeither-bridge)
   - [Option pattern matching](#option-pattern-matching)
@@ -31,13 +36,6 @@ and IOEither/Either conversion.
     - [Bool-expression rule](#bool-expression-rule)
     - [Populated-struct rule](#populated-struct-rule)
     - [Local-pipe-closure rule](#local-pipe-closure-rule)
-- [Typed row queries (rowq)](#typed-row-queries-rowq)
-  - [Read CSV](#read-csv)
-  - [Read options](#read-options)
-  - [Cell types and CellError](#cell-types-and-cellerror)
-  - [Group and aggregate](#group-and-aggregate)
-  - [Order, distinct, and take](#order-distinct-and-take)
-  - [Joins](#joins)
 - [Pipelines](#pipelines)
   - [Either validation chain](#either-validation-chain)
   - [Parse and range-validate](#parse-and-range-validate)
@@ -64,29 +62,6 @@ and IOEither/Either conversion.
 go get github.com/dictyBase/fp-go-loom
 ```
 
-## Packages
-
-| Package | Exports |
-|---|---|
-| `array` | `Compact`, `ParseWith` |
-| `either/parse` | `ParseInt` |
-| `eithererr` | `ConstErr` |
-| `endomorphism` | `BuildFrom` |
-| `ioeitherutils` | `ToEither` |
-| `matchopt` | `Case`, `Const`, `Default`, `Alt`, `First`, `Match` |
-| `predicate/ord` | `IntOrd`, `Float64Ord`, `IntEq`, `Float64Eq`, `StringEq`, `IntBetween`, `IntBetweenInclusive`, `MinStrLen`, `MaxStrLen`, `StrLenEq`, `NotEqualF64`, `NotEqualInt`, `NotEqualStr`, `StrEq` |
-| `predicate/array` | `IsNonEmpty`, `MinLen`, `MaxLen`, `LenEq` |
-| `predicate/bytes` | `HasPositiveLen`, `IsNonEmpty` |
-| `predicate/strings` | `LastIndexOf`, `HasSuffix`, `ContainsRuneClass`, `HasAtSign`, `StrLenBetween` |
-| `predicate/fs` | `IsDir`, `IsRegular`, `IsDirInfo`, `IsRegularInfo` |
-| `rowq` | `ReadCSV`, `Option`, `WithHeaders`, `WithDelimiter`, `WithComment`, `WithNullValues`, `AllowExtraColumns`, `CellError`, `GroupBy`, `CollectBy`, `CountBy`, `FoldBy`, `Frequency`, `Frequencies`, `Asc`, `Desc`, `OrderBy`, `DistinctBy`, `Take`, `Joined`, `InnerJoin`, `LeftJoin` |
-| `strutils` | `JoinStrings`, `Space`, `Comma`, `Semicolon`, `Colon`, `Label`, `MiddleDot`, `EmDash`, `Newline`, `JoinSpace`, `JoinComma`, `JoinSemicolon`, `JoinMiddleDot`, `JoinLines`, `CollapseWhitespace`, `Wrap`, `Parens`, `Brackets`, `Quote`, `Period`, `MapNonEmpty`, `ConcatFields` |
-| `pipelinecheck` | `Check`, `Require`, `Config`, `Violation`, `Reporter`, `ModuleRoot`, `CheckBareIf`, `RequireBareIf`, `CheckNoIfErrInTryCatch`, `RequireNoIfErrInTryCatch`, `CheckNoHandRolledFileJoinInArrayMap`, `RequireNoHandRolledFileJoinInArrayMap`, `CheckNoNonRawTryCatchCallback`, `RequireNoNonRawTryCatchCallback`, `CheckSafePrintf`, `RequireSafePrintf`, `CheckRedundantFold`, `RequireNoRedundantFold`, `CheckTerminalEffect`, `RequireTerminalEffect`, `CheckTrivialDelegate`, `RequireTrivialDelegate`, `CheckNoImperativeLoop`, `RequireNoImperativeLoop`, `CheckNoImperativeBranch`, `RequireNoImperativeBranch`, `CheckNoDirectApply`, `RequireNoDirectApply`, `CheckNoNewPipe`, `RequireNoNewPipe`, `CheckNoBoolExpr`, `RequireNoBoolExpr`, `CheckNoFlap`, `RequireNoFlap`, `CheckNoPopulatedStruct`, `RequireNoPopulatedStruct`, `CheckNoLocalPipeClosure`, `RequireNoLocalPipeClosure`, `FunctionPkgPath`, `ArrayPkgPath`, `FilepathPkgPath`, `IOEitherPkgPath`, `IOPkgPath`, `EitherPkgPath`, `OptionPkgPath`, `EndomorphismPkgPath`, `DefaultAllowDirective`, `DefaultAllowAppliedSeedDirective`, `DefaultAllowBareIfDirective`, `DefaultAllowTryCatchIfErrDirective`, `DefaultAllowHandRolledFileJoinDirective`, `DefaultAllowNonRawTryCatchDirective`, `DefaultAllowUnsafePrintfDirective`, `DefaultAllowRedundantFoldDirective`, `DefaultAllowDuplicateTerminalDirective`, `DefaultAllowRecoveryAfterTerminalDirective`, `DefaultAllowTrivialDelegateDirective`, `DefaultAllowLoopDirective`, `DefaultAllowBranchDirective`, `DefaultAllowDirectApplyDirective`, `DefaultAllowNewPipeDirective`, `DefaultAllowBoolExprDirective`, `DefaultAllowFlapDirective`, `DefaultAllowPopulatedStructDirective`, `DefaultAllowLocalPipeClosureDirective`. All rules ignore generated source. |
-
-> **Note:** package names may differ from the import path's last segment
-> (e.g. `array` → `arrutils`, `predicate/ord` → `predord`). Alias explicitly
-> as shown in the examples below.
-
 ## Usage
 
 Each snippet shows the package import and a representative call; outputs
@@ -94,6 +69,11 @@ are shown in comments. Full signatures live on
 [pkg.go.dev](https://pkg.go.dev/github.com/dictyBase/fp-go-loom).
 
 ### Arrays
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/arrays-dark.svg">
+  <img alt="Compact maps []Option[A] to []A. ParseWith maps []string to []A and drops the items that fail." src="docs/diagrams/arrays-light.svg" width="880">
+</picture>
 
 ```go
 import (
@@ -114,11 +94,12 @@ parseInts := arrutils.ParseWith(strconv.Atoi)
 parseInts([]string{"1", "bad", "42", "x", "7"}) // []int{1, 42, 7}
 ```
 
-### Typed row queries
-
-Refer to [Typed row queries (rowq)](#typed-row-queries-rowq) for the `rowq` API and examples.
-
 ### Endomorphism builders
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/endomorphism-dark.svg">
+  <img alt="BuildFrom maps a list of recipes to a builder func(In) T. The builder starts from the zero T." src="docs/diagrams/endomorphism-light.svg" width="880">
+</picture>
 
 `BuildFrom` makes a struct from one input, for example a CLI context.
 Each recipe reads one value from the input and returns a lens setter.
@@ -149,6 +130,11 @@ Use `E.Bind` or `IOE.Bind` for a fallible field or a dependent field.
 When two recipes set the same field, the last recipe wins.
 
 ### Strings
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/strings-dark.svg">
+  <img alt="Separator monoids join two strings. JoinSpace, JoinComma and the other folds join a []string. Text helpers map a string to a string." src="docs/diagrams/strings-light.svg" width="880">
+</picture>
 
 ```go
 import "github.com/dictyBase/fp-go-loom/strutils"
@@ -225,7 +211,444 @@ name(Author{Last: "Smith", Initials: "A"}) // "Smith A"
 name(Author{Last: "Jones"})                // "Jones"
 ```
 
+### Typed row queries (rowq)
+
+The `rowq` package treats a Go slice as a table.
+A key function, `func(T) K`, selects a group key, an order key, or a join key from each row.
+Every query is data-last and composes with `F.Pipe` and `F.Flow`.
+You can run the same query on CSV rows or on a slice in memory.
+Each query returns a shallow copy and does not modify the input slice.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rowq/docs/rowq-read-shape-dark.svg">
+  <img alt="ReadCSV takes a path and options and returns IOEither[error, []T]. OrderBy, DistinctBy and Take map []T to []T." src="rowq/docs/rowq-read-shape-light.svg" width="880">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rowq/docs/rowq-aggregate-join-dark.svg">
+  <img alt="GroupBy, CollectBy, CountBy, and FoldBy return Record[K, ...]. Frequencies returns []Frequency[K]. InnerJoin and LeftJoin return []Joined." src="rowq/docs/rowq-aggregate-join-light.svg" width="880">
+</picture>
+
+#### Read CSV
+
+`ReadCSV[T](path, opts...)` returns a lazy `IOEither[error, []T]`.
+Each run opens the file, strips a UTF-8 BOM if present, decodes all rows into memory, and closes the file.
+If an error occurs, `ReadCSV` discards all partial rows and keeps the file path and the cause.
+Headers match exported field names or `csv` struct tags accurately, independent of column order in the file.
+`ReadCSV` skips unexported fields and fields with the `csv:"-"` tag, and rejects embedded structs unless they implement `encoding.TextUnmarshaler`.
+
+By default, every header in the file must map to a struct field, and an unexpected column returns an error.
+With `AllowExtraColumns()`, `ReadCSV` ignores unmapped columns, but the file must still contain all mapped fields.
+
+This example reads [annotations.csv](rowq/testdata/annotations.csv), filters for `IDA` rows, and collects terms by gene.
+
+```go
+import (
+	A "github.com/IBM/fp-go/v2/array"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+
+	predord "github.com/dictyBase/fp-go-loom/predicate/ord"
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+type Annotation struct {
+	ID       int    `csv:"id"`
+	Gene     string `csv:"gene"`
+	Term     string `csv:"term"`
+	Evidence string `csv:"evidence"`
+	PMID     int    `csv:"pmid"`
+}
+
+func gene(a Annotation) string     { return a.Gene }
+func term(a Annotation) string     { return a.Term }
+func evidence(a Annotation) string { return a.Evidence }
+func pmid(a Annotation) int        { return a.PMID }
+
+var isIDA = F.Flow2(evidence, predord.StrEq("IDA"))
+
+func IDATerms(
+	path string,
+) IOE.IOEither[error, map[string][]string] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](
+			F.Flow2(A.Filter(isIDA), Q.CollectBy(gene, term)),
+		),
+	)
+}
+
+// IDATerms("rowq/testdata/annotations.csv") yields
+// map[acaA:[T5] carA:[T4] sadA:[T1]] when the IOEither runs.
+```
+
+#### Read options
+
+`ReadCSV` accepts zero or more `Q.Option` values and applies them in call order.
+For single-value options such as the delimiter, the comment rune, or the header list, the last option wins.
+`WithNullValues` adds exact, case-sensitive null markers to the empty-cell default and to earlier calls.
+
+- `WithHeaders(names...)` supplies column names in input order for a headerless file so the first record stays data. An empty list returns an error.
+- `WithDelimiter(r)` sets the field separator, for example `'\t'` for a TSV file.
+- `WithComment(r)` skips lines that start with the rune `r`.
+- `WithNullValues(values...)` adds exact, case-sensitive null markers for pointer fields.
+- `AllowExtraColumns()` permits unmapped columns in the file, while the file must still contain all mapped fields.
+
+This example reads the headerless TSV file [strains.tsv](rowq/testdata/strains.tsv) and returns the strain IDs with a `nil` `Passage` pointer.
+
+```go
+import (
+	A "github.com/IBM/fp-go/v2/array"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+	O "github.com/IBM/fp-go/v2/option"
+
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+type Strain struct {
+	ID      string `csv:"id"`
+	Gene    string `csv:"gene"`
+	Passage *int   `csv:"passage"`
+}
+
+func strainID(s Strain) string { return s.ID }
+func passage(s Strain) *int    { return s.Passage }
+
+var unknownPassage = F.Flow3(
+	passage,
+	O.FromNillable2[int],
+	O.IsNone[int],
+)
+
+func UnknownPassageStrains(
+	path string,
+) IOE.IOEither[error, []string] {
+	return F.Pipe1(
+		Q.ReadCSV[Strain](
+			path,
+			Q.WithHeaders("id", "gene", "passage"),
+			Q.WithDelimiter('\t'),
+			Q.WithComment('#'),
+			Q.WithNullValues("NA"),
+		),
+		IOE.Map[error](
+			F.Flow2(A.Filter(unknownPassage), A.Map(strainID)),
+		),
+	)
+}
+
+// UnknownPassageStrains("rowq/testdata/strains.tsv") yields
+// [DBS0350002 DBS0350003] when the IOEither runs.
+```
+
+#### Cell types and CellError
+
+`ReadCSV` decodes `string`, `bool`, signed integers, unsigned integers, `float32`, `float64`, and defined types built on those kinds.
+If a pointer to a field type implements `encoding.TextUnmarshaler`, such as `time.Time`, `ReadCSV` uses `UnmarshalText` before the base kind.
+A single-level pointer field, `*T`, is nullable.
+Empty cells always decode to `nil` for pointer fields, and `WithNullValues` adds more null markers.
+
+When a cell conversion fails, `ReadCSV` returns a `*Q.CellError` wrapped in the file error.
+`CellError` holds the physical `Line` (accurate even after multiline cells), the one-based `Column` number, the header `Name`, and the `Err` cause.
+`CellError.Unwrap` exposes `Err` for `errors.As` and `errors.Is`.
+
+This example reads [bad-pmid.csv](rowq/testdata/bad-pmid.csv) and gets the `*Q.CellError` details with `errors.As`.
+
+```go
+import (
+	"errors"
+	"fmt"
+
+	A "github.com/IBM/fp-go/v2/array"
+	E "github.com/IBM/fp-go/v2/either"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+	O "github.com/IBM/fp-go/v2/option"
+
+	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+type PMIDCell struct {
+	Gene string `csv:"gene"`
+	PMID int    `csv:"pmid"`
+}
+
+func display[T any](value T) string { return fmt.Sprint(value) }
+
+func asCellError(err error) (*Q.CellError, bool) {
+	var cell *Q.CellError
+	found := errors.As(err, &cell)
+	return cell, found
+}
+
+func describeCell(c *Q.CellError) string {
+	return fmt.Sprintf(
+		"line %d, column %d (%s): %v",
+		c.Line, c.Column, c.Name, c.Err,
+	)
+}
+
+func cellPlace(err error) string {
+	return F.Pipe3(
+		err,
+		O.FromValidation(asCellError),
+		O.Map(describeCell),
+		O.GetOrElse(err.Error),
+	)
+}
+
+func ReadPMIDCount(path string) string {
+	return F.Pipe3(
+		Q.ReadCSV[PMIDCell](path, Q.AllowExtraColumns()),
+		IOE.Map[error](A.Size[PMIDCell]),
+		ioeutils.ToEither[error, int],
+		E.Fold(cellPlace, display[int]),
+	)
+}
+
+// ReadPMIDCount("rowq/testdata/bad-pmid.csv") returns:
+// line 3, column 3 (pmid): strconv.ParseInt: parsing "n/a": invalid syntax
+```
+
+#### Group and aggregate
+
+Each aggregate function takes a key function, `func(T) K`, where `K` is `comparable` and uses Go map equality.
+
+- `GroupBy(key)` keeps whole rows in encounter order and returns `R.Record[K, []T]`.
+- `CollectBy(key, value)` projects one value per row in encounter order, keeps duplicates, and returns `R.Record[K, []V]`. The [Read CSV](#read-csv) example shows `CollectBy`.
+- `CountBy(key)` counts rows per key without storage of grouped rows and returns `R.Record[K, int]`.
+- `FoldBy(key, initial, step)` creates a fresh accumulator per key from `initial()` and reduces each group in encounter order into `R.Record[K, B]`.
+- `Frequencies(key)` ranks distinct keys from high count to low count and breaks ties by first appearance. It calls the key function once per row and returns `[]Q.Frequency[K]` with `Value` and `Count` fields.
+
+A `Record` is a Go map, so its key order is unspecified.
+The `fmt` package prints map keys in sorted order in these examples.
+
+```go
+import (
+	A "github.com/IBM/fp-go/v2/array"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+	R "github.com/IBM/fp-go/v2/record"
+
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+// Annotation, gene, evidence, and pmid come from Read CSV.
+
+func annotationID(a Annotation) int { return a.ID }
+
+func latest(newest int, a Annotation) int {
+	return max(newest, pmid(a))
+}
+
+func IDsByEvidence(
+	path string,
+) IOE.IOEither[error, map[string][]int] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](F.Flow2(
+			Q.GroupBy(evidence),
+			R.Map[string](A.Map(annotationID)),
+		)),
+	)
+}
+
+func EvidenceCounts(
+	path string,
+) IOE.IOEither[error, map[string]int] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](Q.CountBy(evidence)),
+	)
+}
+
+func LatestPMIDByGene(
+	path string,
+) IOE.IOEither[error, map[string]int] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](
+			Q.FoldBy(gene, F.Constant(0), latest),
+		),
+	)
+}
+
+func GeneFrequencies(
+	path string,
+) IOE.IOEither[error, []Q.Frequency[string]] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](Q.Frequencies(gene)),
+	)
+}
+
+// Each query on "rowq/testdata/annotations.csv" yields:
+// IDsByEvidence    -> map[IDA:[1 4 5] IMP:[2 3]]
+// EvidenceCounts   -> map[IDA:3 IMP:2]
+// LatestPMIDByGene -> map[acaA:105 carA:104 sadA:103]
+// GeneFrequencies  -> [{sadA 2} {acaA 2} {carA 1}]
+```
+
+#### Order, distinct, and take
+
+`Asc(key)` and `Desc(key)` build an `ORD.Ord[T]` from a key function for any `cmp.Ordered` type.
+`OrderBy(keys...)` returns a stable shallow copy where earlier keys win, and also clones zero-length and one-row slices.
+`DistinctBy(key)` keeps the first whole row for each key in input order.
+`Take[T](n)` copies at most `n` rows and returns `nil` when `n` is zero or negative.
+
+Place `OrderBy` before `DistinctBy` to choose which row wins for each key.
+
+```go
+import (
+	A "github.com/IBM/fp-go/v2/array"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+// Annotation, gene, pmid, and annotationID come from above.
+
+func TopAnnotationIDs(
+	path string,
+) IOE.IOEither[error, []int] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](F.Flow3(
+			Q.OrderBy(Q.Asc(gene), Q.Desc(pmid)),
+			Q.Take[Annotation](3),
+			A.Map(annotationID),
+		)),
+	)
+}
+
+func NewestPMIDPerGene(
+	path string,
+) IOE.IOEither[error, []int] {
+	return F.Pipe1(
+		Q.ReadCSV[Annotation](path),
+		IOE.Map[error](F.Flow3(
+			Q.OrderBy(Q.Desc(pmid)),
+			Q.DistinctBy(gene),
+			A.Map(pmid),
+		)),
+	)
+}
+
+// Each query on "rowq/testdata/annotations.csv" yields:
+// TopAnnotationIDs  -> [5 2 4]
+// NewestPMIDPerGene -> [105 104 103]
+```
+
+#### Joins
+
+`InnerJoin(right, leftKey, rightKey)` and `LeftJoin(right, leftKey, rightKey)` join two slices with a key function for each side.
+Both joins index the `right` slice once, keep left order first and right order second, and emit every pair for repeated keys.
+`InnerJoin` returns `[]Q.Joined[X, Y]` with matched pairs only.
+`LeftJoin` returns `[]Q.Joined[X, O.Option[Y]]` and sets `Right` to `O.None[Y]()` for unmatched left rows, so a matched zero value stays `O.Some(y)`.
+
+If the `right` slice changes, rebuild the join function.
+
+This example joins [annotations.csv](rowq/testdata/annotations.csv) with [publications.csv](rowq/testdata/publications.csv).
+
+```go
+import (
+	A "github.com/IBM/fp-go/v2/array"
+	F "github.com/IBM/fp-go/v2/function"
+	IOE "github.com/IBM/fp-go/v2/ioeither"
+	O "github.com/IBM/fp-go/v2/option"
+	T "github.com/IBM/fp-go/v2/tuple"
+
+	Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+// Annotation and pmid come from Read CSV.
+
+type Publication struct {
+	PMID  int    `csv:"pmid"`
+	Title string `csv:"title"`
+}
+
+type (
+	Tables    = T.Tuple2[[]Annotation, []Publication]
+	Citation  = Q.Joined[Annotation, Publication]
+	Reference = Q.Joined[Annotation, O.Option[Publication]]
+)
+
+func paperID(p Publication) int { return p.PMID }
+func title(m Citation) string   { return m.Right.Title }
+func cited(m Reference) int     { return m.Left.PMID }
+
+func paper(m Reference) O.Option[Publication] {
+	return m.Right
+}
+
+var missing = F.Flow2(paper, O.IsNone[Publication])
+
+func sampleTables(
+	annPath, pubPath string,
+) IOE.IOEither[error, Tables] {
+	return IOE.SequenceT2(
+		Q.ReadCSV[Annotation](annPath),
+		Q.ReadCSV[Publication](pubPath),
+	)
+}
+
+func titles(rows []Annotation, papers []Publication) []string {
+	return F.Pipe2(
+		rows,
+		Q.InnerJoin(papers, pmid, paperID),
+		A.Map(title),
+	)
+}
+
+func missingIDs(
+	rows []Annotation,
+	papers []Publication,
+) []int {
+	return F.Pipe4(
+		rows,
+		Q.DistinctBy(pmid),
+		Q.LeftJoin(papers, pmid, paperID),
+		A.Filter(missing),
+		A.Map(cited),
+	)
+}
+
+func JoinedTitles(
+	annPath, pubPath string,
+) IOE.IOEither[error, []string] {
+	return F.Pipe1(
+		sampleTables(annPath, pubPath),
+		IOE.Map[error](T.Tupled2(titles)),
+	)
+}
+
+func MissingPMIDs(
+	annPath, pubPath string,
+) IOE.IOEither[error, []int] {
+	return F.Pipe1(
+		sampleTables(annPath, pubPath),
+		IOE.Map[error](T.Tupled2(missingIDs)),
+	)
+}
+
+// With "rowq/testdata/annotations.csv" and
+// "rowq/testdata/publications.csv", each query yields:
+// JoinedTitles -> [Study A Study B Study C Study E]
+// MissingPMIDs -> [104]
+```
+
+Run all executable examples in [rowq/example_test.go](rowq/example_test.go) and [rowq/pipeline_example_test.go](rowq/pipeline_example_test.go) with `go test -v -run '^Example' ./rowq`.
+
 ### Either & error handling
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/either-dark.svg">
+  <img alt="ParseInt maps a string to Either[error, int]. ConstErr returns one shared error value." src="docs/diagrams/either-light.svg" width="880">
+</picture>
 
 ```go
 import (
@@ -249,6 +672,11 @@ fn("a") == fn("b") // true — identical instance
 
 ### IOEither bridge
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/ioeither-dark.svg">
+  <img alt="ToEither runs an IOEither[E, A] and returns Either[E, A]." src="docs/diagrams/ioeither-light.svg" width="880">
+</picture>
+
 ```go
 import (
     IOE "github.com/IBM/fp-go/v2/ioeither"
@@ -262,6 +690,11 @@ ioeutils.ToEither[error, int](ioe) // Right[error, int](42)
 ```
 
 ### Option pattern matching
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/matchopt-dark.svg">
+  <img alt="Const, Case and Default build arms of type func(A) Option[B]. Alt, First and Match combine the arms." src="docs/diagrams/matchopt-light.svg" width="880">
+</picture>
 
 ```go
 import (
@@ -297,6 +730,16 @@ numType(0) // "zero"; armPos never invoked
 ```
 
 ### Predicates
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/predicates-values-dark.svg">
+  <img alt="predicate/ord and predicate/strings constructors return predicates over int, float64 and string." src="docs/diagrams/predicates-values-light.svg" width="880">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/predicates-collections-dark.svg">
+  <img alt="predicate/array, predicate/bytes and predicate/fs constructors return predicates over slices, bytes and file info." src="docs/diagrams/predicates-collections-light.svg" width="880">
+</picture>
 
 Ord/eq instances and derived predicates (`predicate/ord`):
 
@@ -785,438 +1228,6 @@ func TestNoLocalPipeClosure(t *testing.T) {
 ```
 
 Opt out with `// fp-go:allow-local-pipe-closure <reason>`.
-
-## Typed row queries (rowq)
-
-The `rowq` package treats a Go slice as a table.
-A key function, `func(T) K`, selects a group key, an order key, or a join key from each row.
-Every query is data-last and composes with `F.Pipe` and `F.Flow`.
-You can run the same query on CSV rows or on a slice in memory.
-Each query returns a shallow copy and does not modify the input slice.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="rowq/docs/rowq-read-shape-dark.svg">
-  <img alt="ReadCSV takes a path and options and returns IOEither[error, []T]. OrderBy, DistinctBy and Take map []T to []T." src="rowq/docs/rowq-read-shape-light.svg" width="880">
-</picture>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="rowq/docs/rowq-aggregate-join-dark.svg">
-  <img alt="GroupBy, CollectBy, CountBy, and FoldBy return Record[K, ...]. Frequencies returns []Frequency[K]. InnerJoin and LeftJoin return []Joined." src="rowq/docs/rowq-aggregate-join-light.svg" width="880">
-</picture>
-
-### Read CSV
-
-`ReadCSV[T](path, opts...)` returns a lazy `IOEither[error, []T]`.
-Each run opens the file, strips a UTF-8 BOM if present, decodes all rows into memory, and closes the file.
-If an error occurs, `ReadCSV` discards all partial rows and keeps the file path and the cause.
-Headers match exported field names or `csv` struct tags accurately, independent of column order in the file.
-`ReadCSV` skips unexported fields and fields with the `csv:"-"` tag, and rejects embedded structs unless they implement `encoding.TextUnmarshaler`.
-
-By default, every header in the file must map to a struct field, and an unexpected column returns an error.
-With `AllowExtraColumns()`, `ReadCSV` ignores unmapped columns, but the file must still contain all mapped fields.
-
-This example reads [annotations.csv](rowq/testdata/annotations.csv), filters for `IDA` rows, and collects terms by gene.
-
-```go
-import (
-	A "github.com/IBM/fp-go/v2/array"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-
-	predord "github.com/dictyBase/fp-go-loom/predicate/ord"
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-type Annotation struct {
-	ID       int    `csv:"id"`
-	Gene     string `csv:"gene"`
-	Term     string `csv:"term"`
-	Evidence string `csv:"evidence"`
-	PMID     int    `csv:"pmid"`
-}
-
-func gene(a Annotation) string     { return a.Gene }
-func term(a Annotation) string     { return a.Term }
-func evidence(a Annotation) string { return a.Evidence }
-func pmid(a Annotation) int        { return a.PMID }
-
-var isIDA = F.Flow2(evidence, predord.StrEq("IDA"))
-
-func IDATerms(
-	path string,
-) IOE.IOEither[error, map[string][]string] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](
-			F.Flow2(A.Filter(isIDA), Q.CollectBy(gene, term)),
-		),
-	)
-}
-
-// IDATerms("rowq/testdata/annotations.csv") yields
-// map[acaA:[T5] carA:[T4] sadA:[T1]] when the IOEither runs.
-```
-
-### Read options
-
-`ReadCSV` accepts zero or more `Q.Option` values and applies them in call order.
-For single-value options such as the delimiter, the comment rune, or the header list, the last option wins.
-`WithNullValues` adds exact, case-sensitive null markers to the empty-cell default and to earlier calls.
-
-- `WithHeaders(names...)` supplies column names in input order for a headerless file so the first record stays data. An empty list returns an error.
-- `WithDelimiter(r)` sets the field separator, for example `'\t'` for a TSV file.
-- `WithComment(r)` skips lines that start with the rune `r`.
-- `WithNullValues(values...)` adds exact, case-sensitive null markers for pointer fields.
-- `AllowExtraColumns()` permits unmapped columns in the file, while the file must still contain all mapped fields.
-
-This example reads the headerless TSV file [strains.tsv](rowq/testdata/strains.tsv) and returns the strain IDs with a `nil` `Passage` pointer.
-
-```go
-import (
-	A "github.com/IBM/fp-go/v2/array"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-	O "github.com/IBM/fp-go/v2/option"
-
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-type Strain struct {
-	ID      string `csv:"id"`
-	Gene    string `csv:"gene"`
-	Passage *int   `csv:"passage"`
-}
-
-func strainID(s Strain) string { return s.ID }
-func passage(s Strain) *int    { return s.Passage }
-
-var unknownPassage = F.Flow3(
-	passage,
-	O.FromNillable2[int],
-	O.IsNone[int],
-)
-
-func UnknownPassageStrains(
-	path string,
-) IOE.IOEither[error, []string] {
-	return F.Pipe1(
-		Q.ReadCSV[Strain](
-			path,
-			Q.WithHeaders("id", "gene", "passage"),
-			Q.WithDelimiter('\t'),
-			Q.WithComment('#'),
-			Q.WithNullValues("NA"),
-		),
-		IOE.Map[error](
-			F.Flow2(A.Filter(unknownPassage), A.Map(strainID)),
-		),
-	)
-}
-
-// UnknownPassageStrains("rowq/testdata/strains.tsv") yields
-// [DBS0350002 DBS0350003] when the IOEither runs.
-```
-
-### Cell types and CellError
-
-`ReadCSV` decodes `string`, `bool`, signed integers, unsigned integers, `float32`, `float64`, and defined types built on those kinds.
-If a pointer to a field type implements `encoding.TextUnmarshaler`, such as `time.Time`, `ReadCSV` uses `UnmarshalText` before the base kind.
-A single-level pointer field, `*T`, is nullable.
-Empty cells always decode to `nil` for pointer fields, and `WithNullValues` adds more null markers.
-
-When a cell conversion fails, `ReadCSV` returns a `*Q.CellError` wrapped in the file error.
-`CellError` holds the physical `Line` (accurate even after multiline cells), the one-based `Column` number, the header `Name`, and the `Err` cause.
-`CellError.Unwrap` exposes `Err` for `errors.As` and `errors.Is`.
-
-This example reads [bad-pmid.csv](rowq/testdata/bad-pmid.csv) and gets the `*Q.CellError` details with `errors.As`.
-
-```go
-import (
-	"errors"
-	"fmt"
-
-	A "github.com/IBM/fp-go/v2/array"
-	E "github.com/IBM/fp-go/v2/either"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-	O "github.com/IBM/fp-go/v2/option"
-
-	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-type PMIDCell struct {
-	Gene string `csv:"gene"`
-	PMID int    `csv:"pmid"`
-}
-
-func display[T any](value T) string { return fmt.Sprint(value) }
-
-func asCellError(err error) (*Q.CellError, bool) {
-	var cell *Q.CellError
-	found := errors.As(err, &cell)
-	return cell, found
-}
-
-func describeCell(c *Q.CellError) string {
-	return fmt.Sprintf(
-		"line %d, column %d (%s): %v",
-		c.Line, c.Column, c.Name, c.Err,
-	)
-}
-
-func cellPlace(err error) string {
-	return F.Pipe3(
-		err,
-		O.FromValidation(asCellError),
-		O.Map(describeCell),
-		O.GetOrElse(err.Error),
-	)
-}
-
-func ReadPMIDCount(path string) string {
-	return F.Pipe3(
-		Q.ReadCSV[PMIDCell](path, Q.AllowExtraColumns()),
-		IOE.Map[error](A.Size[PMIDCell]),
-		ioeutils.ToEither[error, int],
-		E.Fold(cellPlace, display[int]),
-	)
-}
-
-// ReadPMIDCount("rowq/testdata/bad-pmid.csv") returns:
-// line 3, column 3 (pmid): strconv.ParseInt: parsing "n/a": invalid syntax
-```
-
-### Group and aggregate
-
-Each aggregate function takes a key function, `func(T) K`, where `K` is `comparable` and uses Go map equality.
-
-- `GroupBy(key)` keeps whole rows in encounter order and returns `R.Record[K, []T]`.
-- `CollectBy(key, value)` projects one value per row in encounter order, keeps duplicates, and returns `R.Record[K, []V]`. The [Read CSV](#read-csv) example shows `CollectBy`.
-- `CountBy(key)` counts rows per key without storage of grouped rows and returns `R.Record[K, int]`.
-- `FoldBy(key, initial, step)` creates a fresh accumulator per key from `initial()` and reduces each group in encounter order into `R.Record[K, B]`.
-- `Frequencies(key)` ranks distinct keys from high count to low count and breaks ties by first appearance. It calls the key function once per row and returns `[]Q.Frequency[K]` with `Value` and `Count` fields.
-
-A `Record` is a Go map, so its key order is unspecified.
-The `fmt` package prints map keys in sorted order in these examples.
-
-```go
-import (
-	A "github.com/IBM/fp-go/v2/array"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-	R "github.com/IBM/fp-go/v2/record"
-
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-// Annotation, gene, evidence, and pmid come from Read CSV.
-
-func annotationID(a Annotation) int { return a.ID }
-
-func latest(newest int, a Annotation) int {
-	return max(newest, pmid(a))
-}
-
-func IDsByEvidence(
-	path string,
-) IOE.IOEither[error, map[string][]int] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](F.Flow2(
-			Q.GroupBy(evidence),
-			R.Map[string](A.Map(annotationID)),
-		)),
-	)
-}
-
-func EvidenceCounts(
-	path string,
-) IOE.IOEither[error, map[string]int] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](Q.CountBy(evidence)),
-	)
-}
-
-func LatestPMIDByGene(
-	path string,
-) IOE.IOEither[error, map[string]int] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](
-			Q.FoldBy(gene, F.Constant(0), latest),
-		),
-	)
-}
-
-func GeneFrequencies(
-	path string,
-) IOE.IOEither[error, []Q.Frequency[string]] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](Q.Frequencies(gene)),
-	)
-}
-
-// Each query on "rowq/testdata/annotations.csv" yields:
-// IDsByEvidence    -> map[IDA:[1 4 5] IMP:[2 3]]
-// EvidenceCounts   -> map[IDA:3 IMP:2]
-// LatestPMIDByGene -> map[acaA:105 carA:104 sadA:103]
-// GeneFrequencies  -> [{sadA 2} {acaA 2} {carA 1}]
-```
-
-### Order, distinct, and take
-
-`Asc(key)` and `Desc(key)` build an `ORD.Ord[T]` from a key function for any `cmp.Ordered` type.
-`OrderBy(keys...)` returns a stable shallow copy where earlier keys win, and also clones zero-length and one-row slices.
-`DistinctBy(key)` keeps the first whole row for each key in input order.
-`Take[T](n)` copies at most `n` rows and returns `nil` when `n` is zero or negative.
-
-Place `OrderBy` before `DistinctBy` to choose which row wins for each key.
-
-```go
-import (
-	A "github.com/IBM/fp-go/v2/array"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-// Annotation, gene, pmid, and annotationID come from above.
-
-func TopAnnotationIDs(
-	path string,
-) IOE.IOEither[error, []int] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](F.Flow3(
-			Q.OrderBy(Q.Asc(gene), Q.Desc(pmid)),
-			Q.Take[Annotation](3),
-			A.Map(annotationID),
-		)),
-	)
-}
-
-func NewestPMIDPerGene(
-	path string,
-) IOE.IOEither[error, []int] {
-	return F.Pipe1(
-		Q.ReadCSV[Annotation](path),
-		IOE.Map[error](F.Flow3(
-			Q.OrderBy(Q.Desc(pmid)),
-			Q.DistinctBy(gene),
-			A.Map(pmid),
-		)),
-	)
-}
-
-// Each query on "rowq/testdata/annotations.csv" yields:
-// TopAnnotationIDs  -> [5 2 4]
-// NewestPMIDPerGene -> [105 104 103]
-```
-
-### Joins
-
-`InnerJoin(right, leftKey, rightKey)` and `LeftJoin(right, leftKey, rightKey)` join two slices with a key function for each side.
-Both joins index the `right` slice once, keep left order first and right order second, and emit every pair for repeated keys.
-`InnerJoin` returns `[]Q.Joined[X, Y]` with matched pairs only.
-`LeftJoin` returns `[]Q.Joined[X, O.Option[Y]]` and sets `Right` to `O.None[Y]()` for unmatched left rows, so a matched zero value stays `O.Some(y)`.
-
-If the `right` slice changes, rebuild the join function.
-
-This example joins [annotations.csv](rowq/testdata/annotations.csv) with [publications.csv](rowq/testdata/publications.csv).
-
-```go
-import (
-	A "github.com/IBM/fp-go/v2/array"
-	F "github.com/IBM/fp-go/v2/function"
-	IOE "github.com/IBM/fp-go/v2/ioeither"
-	O "github.com/IBM/fp-go/v2/option"
-	T "github.com/IBM/fp-go/v2/tuple"
-
-	Q "github.com/dictyBase/fp-go-loom/rowq"
-)
-
-// Annotation and pmid come from Read CSV.
-
-type Publication struct {
-	PMID  int    `csv:"pmid"`
-	Title string `csv:"title"`
-}
-
-type (
-	Tables    = T.Tuple2[[]Annotation, []Publication]
-	Citation  = Q.Joined[Annotation, Publication]
-	Reference = Q.Joined[Annotation, O.Option[Publication]]
-)
-
-func paperID(p Publication) int { return p.PMID }
-func title(m Citation) string   { return m.Right.Title }
-func cited(m Reference) int     { return m.Left.PMID }
-
-func paper(m Reference) O.Option[Publication] {
-	return m.Right
-}
-
-var missing = F.Flow2(paper, O.IsNone[Publication])
-
-func sampleTables(
-	annPath, pubPath string,
-) IOE.IOEither[error, Tables] {
-	return IOE.SequenceT2(
-		Q.ReadCSV[Annotation](annPath),
-		Q.ReadCSV[Publication](pubPath),
-	)
-}
-
-func titles(rows []Annotation, papers []Publication) []string {
-	return F.Pipe2(
-		rows,
-		Q.InnerJoin(papers, pmid, paperID),
-		A.Map(title),
-	)
-}
-
-func missingIDs(
-	rows []Annotation,
-	papers []Publication,
-) []int {
-	return F.Pipe4(
-		rows,
-		Q.DistinctBy(pmid),
-		Q.LeftJoin(papers, pmid, paperID),
-		A.Filter(missing),
-		A.Map(cited),
-	)
-}
-
-func JoinedTitles(
-	annPath, pubPath string,
-) IOE.IOEither[error, []string] {
-	return F.Pipe1(
-		sampleTables(annPath, pubPath),
-		IOE.Map[error](T.Tupled2(titles)),
-	)
-}
-
-func MissingPMIDs(
-	annPath, pubPath string,
-) IOE.IOEither[error, []int] {
-	return F.Pipe1(
-		sampleTables(annPath, pubPath),
-		IOE.Map[error](T.Tupled2(missingIDs)),
-	)
-}
-
-// With "rowq/testdata/annotations.csv" and
-// "rowq/testdata/publications.csv", each query yields:
-// JoinedTitles -> [Study A Study B Study C Study E]
-// MissingPMIDs -> [104]
-```
-
-Run all executable examples in [rowq/example_test.go](rowq/example_test.go) and [rowq/pipeline_example_test.go](rowq/pipeline_example_test.go) with `go test -v -run '^Example' ./rowq`.
 
 ## Pipelines
 
