@@ -247,12 +247,13 @@ func storeValue(ptr, value reflect.Value) reflect.Value {
 
 // nullable applies the null policy before invoking the scalar parser.
 func nullable(spec nullSpec, read decoder) decoder {
+	zero := specZero.Get(spec)
 	return F.Pipe2(
 		spec,
 		specIsNull.Get,
 		P.Fold(
 			F.Flow2(read, E.Map[error](address)),
-			F.Constant1[string](E.Of[error](specZero.Get(spec))),
+			F.Constant1[string](E.Of[error](zero)),
 		),
 	)
 }

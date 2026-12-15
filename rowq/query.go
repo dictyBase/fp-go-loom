@@ -40,30 +40,22 @@ func GroupBy[T any, K comparable](
 	return CollectBy(key, F.Identity[T])
 }
 
+func dup[T any](x T) PR.Pair[T, T] {
+	return PR.MakePair(x, x)
+}
+
 // CollectBy groups projections in input order, including duplicates.
 func CollectBy[T any, K comparable, V any](
 	key func(T) K,
 	value func(T) V,
 ) func([]T) R.Record[K, []V] {
-	return F.Pipe3(
-		PR.MakePair(key, value),
-		PR.Paired(F.Bind12of3(singleton[T, K, V])),
+	return F.Pipe2(
+		F.Flow2(
+			dup[T],
+			PR.BiMap(key, F.Flow2(value, A.Of[V])),
+		),
 		R.FromArrayMap[T, K](MG.MakeMagma(addValue[V])),
 		F.Bind1st(A.Match[T, R.Record[K, []V]], R.Empty[K, []V]),
-	)
-}
-
-// singleton gives each incoming row its own one-element group.
-func singleton[T any, K comparable, V any](
-	key func(T) K,
-	value func(T) V,
-	row T,
-) R.Entry[K, []V] {
-	return F.Pipe3(
-		row,
-		value,
-		A.Of[V],
-		PR.FromHead[[]V](key(row)),
 	)
 }
 
@@ -93,19 +85,22 @@ func FoldBy[T any, K comparable, B any](
 ) func([]T) R.Record[K, B] {
 	return F.Flow2(
 		GroupBy(key),
-		F.Pipe2(
-			PR.MakePair(initial, step),
-			PR.Paired(F.Bind12of3(reduceGroup[T, B])),
-			R.Map[K, []T, B],
+		R.Map[K](
+			F.Bind1st(
+				reduceGroup[T, B],
+				PR.MakePair(initial, step),
+			),
 		),
 	)
 }
 
 // reduceGroup obtains a separate seed for every nonempty group.
 func reduceGroup[T, B any](
-	initial func() B,
-	step func(B, T) B,
+	spec PR.Pair[func() B, func(B, T) B],
 	rows []T,
 ) B {
-	return A.MonadReduce(rows, step, initial())
+	seed := PR.Head(spec)
+	step := PR.Tail(spec)
+	acc := seed()
+	return A.MonadReduce(rows, step, acc)
 }
