@@ -15,7 +15,6 @@ import (
 	IOE "github.com/IBM/fp-go/v2/ioeither"
 	IOEF "github.com/IBM/fp-go/v2/ioeither/file"
 	O "github.com/IBM/fp-go/v2/option"
-	PR "github.com/IBM/fp-go/v2/pair"
 	P "github.com/IBM/fp-go/v2/predicate"
 	TR "github.com/IBM/fp-go/v2/tailrec"
 
@@ -24,10 +23,7 @@ import (
 
 const bom = "\xef\xbb\xbf"
 
-type (
-	batch[T any] = TR.Trampoline[[]T, []T]
-	table        = PR.Pair[*csv.Reader, []column]
-)
+type batch[T any] = TR.Trampoline[[]T, []T]
 
 var (
 	isEOF = F.Bind2nd(errors.Is, io.EOF)
@@ -142,44 +138,52 @@ func readTable[T any](
 		cfg,
 		IOE.Do[error, config],
 		IOE.Bind(headers.Set, F.Bind1st(readHeader, r)),
-		IOE.ChainEitherK(bind[T]),
+		IOE.ChainEitherK(F.Bind1st(compile[T], r.FieldPos)),
 		IOE.Chain(F.Bind1st(scan[T], r)),
+	)
+}
+
+// readRow reads and decodes one CSV record, returning None at EOF.
+func readRow[T any](
+	r *csv.Reader,
+	dec rowDecoder[T],
+) IOE.IOEither[error, O.Option[T]] {
+	return F.Pipe4(
+		r.Read,
+		IOE.TryCatchError[[]string],
+		IOE.Map[error](O.Some[[]string]),
+		IOE.OrElse(finishRead),
+		IOE.ChainEitherK(O.Fold(
+			F.Constant(E.Of[error](O.None[T]())),
+			F.Flow2(dec, E.Map[error](O.Some[T])),
+		)),
 	)
 }
 
 // scan reads one record per step in constant stack space.
 func scan[T any](
 	r *csv.Reader,
-	cols []column,
+	dec rowDecoder[T],
 ) IOE.IOEither[error, []T] {
 	return F.Pipe2(
 		A.Empty[T](),
-		IOE.TailRec(F.Bind1st(next[T], PR.MakePair(r, cols))),
+		IOE.TailRec(F.Bind1st(next[T], readRow(r, dec))),
 		IOE.MapLeft[[]T](FPERR.OnError("CSV data")),
 	)
 }
 
 // next distinguishes an empty input from an invalid record.
 func next[T any](
-	source table,
+	row IOE.IOEither[error, O.Option[T]],
 	rows []T,
 ) IOE.IOEither[error, batch[T]] {
-	return F.Pipe4(
-		PR.Head(source).Read,
-		IOE.TryCatchError[[]string],
-		IOE.Map[error](O.Some[[]string]),
-		IOE.OrElse(finishRead),
-		IOE.ChainEitherK(O.Fold(
-			F.Constant(E.Of[error](TR.Land[[]T](rows))),
-			F.Flow3(
-				PR.FromHead[[]string](PR.Head(source)),
-				F.Bind1st(decode[T], PR.Tail(source)),
-				E.Map[error](
-					F.Flow2(
-						F.Bind1st(A.Append[T], rows),
-						TR.Bounce[[]T, []T],
-					),
-				),
+	return F.Pipe1(
+		row,
+		IOE.Map[error](O.Fold(
+			F.Constant(TR.Land[[]T](rows)),
+			F.Flow2(
+				F.Bind1st(A.Append[T], rows),
+				TR.Bounce[[]T, []T],
 			),
 		)),
 	)

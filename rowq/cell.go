@@ -12,7 +12,6 @@ import (
 	L "github.com/IBM/fp-go/v2/optics/lens"
 	O "github.com/IBM/fp-go/v2/option"
 	ORD "github.com/IBM/fp-go/v2/ord"
-	PR "github.com/IBM/fp-go/v2/pair"
 	P "github.com/IBM/fp-go/v2/predicate"
 
 	MO "github.com/dictyBase/fp-go-loom/matchopt"
@@ -60,8 +59,34 @@ func (e *CellError) Unwrap() error { return cause.Get(*e) }
 
 type (
 	decoded = E.Either[error, reflect.Value]
-	parser  = func(reflect.Type, string) decoded
 	decoder = E.Kleisli[error, string, reflect.Value]
+)
+
+type nullSpec struct {
+	isNull P.Predicate[string]
+	zero   reflect.Value
+}
+
+var (
+	specIsNull = L.MakeLens(
+		func(x nullSpec) P.Predicate[string] {
+			return x.isNull
+		},
+		func(
+			x nullSpec,
+			v P.Predicate[string],
+		) nullSpec {
+			x.isNull = v
+			return x
+		},
+	)
+	specZero = L.MakeLens(
+		func(x nullSpec) reflect.Value { return x.zero },
+		func(x nullSpec, v reflect.Value) nullSpec {
+			x.zero = v
+			return x
+		},
+	)
 )
 
 var (
@@ -107,14 +132,14 @@ var (
 
 	// Prefer the field's text decoder over its underlying kind.
 	parserFor = MO.Match(
-		O.None[parser](),
+		O.None[decoder](),
 		A.From(
-			MO.Const(isText, O.Some(parseText)),
-			MO.Const(isString, O.Some(parseString)),
-			MO.Const(isBool, O.Some(parseBool)),
-			MO.Const(isSigned, O.Some(parseInt)),
-			MO.Const(isUnsigned, O.Some(parseUint)),
-			MO.Const(isFloat, O.Some(parseFloat)),
+			MO.Case(isText, compileText),
+			MO.Case(isString, compileString),
+			MO.Case(isBool, compileBool),
+			MO.Case(isSigned, compileInt),
+			MO.Case(isUnsigned, compileUint),
+			MO.Case(isFloat, compileFloat),
 		),
 	)
 )
@@ -129,53 +154,59 @@ func convert[V any](t reflect.Type, v V) reflect.Value {
 	)
 }
 
-func parseString(t reflect.Type, s string) decoded {
-	return F.Pipe2(
-		s,
-		F.Bind1st(convert[string], t),
-		E.Of[error, reflect.Value],
-	)
-}
-
-func parseBool(t reflect.Type, s string) decoded {
-	return F.Pipe2(
-		s,
-		E.Eitherize1(strconv.ParseBool),
-		E.Map[error](F.Bind1st(convert[bool], t)),
-	)
-}
-
-func parseInt(t reflect.Type, s string) decoded {
-	return F.Pipe2(
-		s,
-		F.Pipe1(
-			PR.MakePair(10, t.Bits()),
-			PR.Paired(
-				F.Bind23of3(E.Eitherize3(strconv.ParseInt)),
-			),
+func compileString(t reflect.Type) O.Option[decoder] {
+	return O.Some(
+		F.Flow2(
+			F.Bind1st(convert[string], t),
+			E.Of[error, reflect.Value],
 		),
-		E.Map[error](F.Bind1st(convert[int64], t)),
 	)
 }
 
-func parseUint(t reflect.Type, s string) decoded {
-	return F.Pipe2(
-		s,
-		F.Pipe1(
-			PR.MakePair(10, t.Bits()),
-			PR.Paired(
-				F.Bind23of3(E.Eitherize3(strconv.ParseUint)),
-			),
+func compileBool(t reflect.Type) O.Option[decoder] {
+	return O.Some(
+		F.Flow2(
+			E.Eitherize1(strconv.ParseBool),
+			E.Map[error](F.Bind1st(convert[bool], t)),
 		),
-		E.Map[error](F.Bind1st(convert[uint64], t)),
 	)
 }
 
-func parseFloat(t reflect.Type, s string) decoded {
-	return F.Pipe2(
-		s,
-		F.Bind2nd(E.Eitherize2(strconv.ParseFloat), t.Bits()),
-		E.Map[error](F.Bind1st(convert[float64], t)),
+func parseBase10Int(bits int, s string) (int64, error) {
+	return strconv.ParseInt(s, 10, bits)
+}
+
+func compileInt(t reflect.Type) O.Option[decoder] {
+	return O.Some(
+		F.Flow2(
+			F.Bind1st(E.Eitherize2(parseBase10Int), t.Bits()),
+			E.Map[error](F.Bind1st(convert[int64], t)),
+		),
+	)
+}
+
+func parseBase10Uint(bits int, s string) (uint64, error) {
+	return strconv.ParseUint(s, 10, bits)
+}
+
+func compileUint(t reflect.Type) O.Option[decoder] {
+	return O.Some(
+		F.Flow2(
+			F.Bind1st(E.Eitherize2(parseBase10Uint), t.Bits()),
+			E.Map[error](F.Bind1st(convert[uint64], t)),
+		),
+	)
+}
+
+func compileFloat(t reflect.Type) O.Option[decoder] {
+	return O.Some(
+		F.Flow2(
+			F.Bind2nd(
+				E.Eitherize2(strconv.ParseFloat),
+				t.Bits(),
+			),
+			E.Map[error](F.Bind1st(convert[float64], t)),
+		),
 	)
 }
 
@@ -195,6 +226,10 @@ func parseText(t reflect.Type, s string) decoded {
 	)
 }
 
+func compileText(t reflect.Type) O.Option[decoder] {
+	return O.Some(F.Bind1st(parseText, t))
+}
+
 // address puts a decoded value in fresh storage for a pointer field.
 func address(v reflect.Value) reflect.Value {
 	return F.Pipe3(
@@ -211,9 +246,13 @@ func storeValue(ptr, value reflect.Value) reflect.Value {
 }
 
 // nullable applies the null policy before invoking the scalar parser.
-func nullable(cfg config, t reflect.Type, read decoder) decoder {
-	return F.Pipe2(cfg, null.Get, P.Fold(
-		F.Flow2(read, E.Map[error](address)),
-		F.Constant1[string](E.Of[error](reflect.Zero(t))),
-	))
+func nullable(spec nullSpec, read decoder) decoder {
+	return F.Pipe2(
+		spec,
+		specIsNull.Get,
+		P.Fold(
+			F.Flow2(read, E.Map[error](address)),
+			F.Constant1[string](E.Of[error](specZero.Get(spec))),
+		),
+	)
 }
