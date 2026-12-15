@@ -4,9 +4,9 @@
 [![CI/CD](https://github.com/dictyBase/fp-go-loom/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/dictyBase/fp-go-loom/actions/workflows/ci.yml?branch=develop)
 [![License](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 
-Reusable [fp-go v2](https://github.com/IBM/fp-go) combinators — predicates,
-ord/eq instances, parse helpers, option pattern-matching, and IOEither/Either
-bridges. Woven on top of fp-go v2; importable by any Go project.
+Reusable [fp-go v2](https://github.com/IBM/fp-go) combinators for typed row
+queries, predicates, ord/eq instances, parsing, option pattern matching,
+and IOEither/Either conversion.
 
 ## Table of Contents
 
@@ -15,6 +15,7 @@ bridges. Woven on top of fp-go v2; importable by any Go project.
 - [Packages](#packages)
 - [Usage](#usage)
   - [Arrays](#arrays)
+  - [Typed row queries](#typed-row-queries)
   - [Endomorphism builders](#endomorphism-builders)
   - [Strings](#strings)
   - [Either & error handling](#either--error-handling)
@@ -34,6 +35,7 @@ bridges. Woven on top of fp-go v2; importable by any Go project.
   - [Either validation chain](#either-validation-chain)
   - [Parse and range-validate](#parse-and-range-validate)
   - [CSV parse and filter](#csv-parse-and-filter)
+  - [Find missing publications](#find-missing-publications)
   - [Password strength classification](#password-strength-classification)
 - [Project Structure](#project-structure)
 - [Development](#development)
@@ -66,6 +68,7 @@ go get github.com/dictyBase/fp-go-loom
 | `predicate/bytes` | `HasPositiveLen`, `IsNonEmpty` |
 | `predicate/strings` | `LastIndexOf`, `HasSuffix`, `ContainsRuneClass`, `HasAtSign`, `StrLenBetween` |
 | `predicate/fs` | `IsDir`, `IsRegular`, `IsDirInfo`, `IsRegularInfo` |
+| `rowq` | `ReadCSV`, `ReadFile`, `LoadFile`, `Option`, `WithHeaders`, `WithDelimiter`, `WithComment`, `WithNullValues`, `AllowExtraColumns`, `CellError`, `GroupBy`, `CollectBy`, `CountBy`, `FoldBy`, `Frequency`, `Frequencies`, `Asc`, `Desc`, `OrderBy`, `DistinctBy`, `Take`, `Joined`, `InnerJoin`, `LeftJoin` |
 | `strutils` | `JoinStrings`, `Space`, `Comma`, `Semicolon`, `Colon`, `Label`, `MiddleDot`, `EmDash`, `Newline`, `JoinSpace`, `JoinComma`, `JoinSemicolon`, `JoinMiddleDot`, `JoinLines`, `CollapseWhitespace`, `Wrap`, `Parens`, `Brackets`, `Quote`, `Period`, `MapNonEmpty`, `ConcatFields` |
 | `pipelinecheck` | `Check`, `Require`, `Config`, `Violation`, `Reporter`, `ModuleRoot`, `CheckBareIf`, `RequireBareIf`, `CheckNoIfErrInTryCatch`, `RequireNoIfErrInTryCatch`, `CheckNoHandRolledFileJoinInArrayMap`, `RequireNoHandRolledFileJoinInArrayMap`, `CheckNoNonRawTryCatchCallback`, `RequireNoNonRawTryCatchCallback`, `CheckSafePrintf`, `RequireSafePrintf`, `CheckRedundantFold`, `RequireNoRedundantFold`, `CheckTerminalEffect`, `RequireTerminalEffect`, `CheckTrivialDelegate`, `RequireTrivialDelegate`, `CheckNoImperativeLoop`, `RequireNoImperativeLoop`, `CheckNoImperativeBranch`, `RequireNoImperativeBranch`, `CheckNoDirectApply`, `RequireNoDirectApply`, `CheckNoNewPipe`, `RequireNoNewPipe`, `CheckNoBoolExpr`, `RequireNoBoolExpr`, `CheckNoFlap`, `RequireNoFlap`, `CheckNoPopulatedStruct`, `RequireNoPopulatedStruct`, `CheckNoLocalPipeClosure`, `RequireNoLocalPipeClosure`, `FunctionPkgPath`, `ArrayPkgPath`, `FilepathPkgPath`, `IOEitherPkgPath`, `IOPkgPath`, `EitherPkgPath`, `OptionPkgPath`, `EndomorphismPkgPath`, `DefaultAllowDirective`, `DefaultAllowAppliedSeedDirective`, `DefaultAllowBareIfDirective`, `DefaultAllowTryCatchIfErrDirective`, `DefaultAllowHandRolledFileJoinDirective`, `DefaultAllowNonRawTryCatchDirective`, `DefaultAllowUnsafePrintfDirective`, `DefaultAllowRedundantFoldDirective`, `DefaultAllowDuplicateTerminalDirective`, `DefaultAllowRecoveryAfterTerminalDirective`, `DefaultAllowTrivialDelegateDirective`, `DefaultAllowLoopDirective`, `DefaultAllowBranchDirective`, `DefaultAllowDirectApplyDirective`, `DefaultAllowNewPipeDirective`, `DefaultAllowBoolExprDirective`, `DefaultAllowFlapDirective`, `DefaultAllowPopulatedStructDirective`, `DefaultAllowLocalPipeClosureDirective`. All rules ignore generated source. |
 
@@ -99,6 +102,53 @@ arrutils.Compact[string](opts) // []string{"a", "b"}
 parseInts := arrutils.ParseWith(strconv.Atoi)
 parseInts([]string{"1", "bad", "42", "x", "7"}) // []int{1, 42, 7}
 ```
+
+### Typed row queries
+
+`rowq` treats a slice as a table and a function as a column selector.
+Use the same query on CSV data or a slice you already have. For example,
+rank genes by count and keep the first two. Ties follow input order.
+
+```go
+import (
+    F "github.com/IBM/fp-go/v2/function"
+    IOE "github.com/IBM/fp-go/v2/ioeither"
+
+    Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+type Annotation struct {
+    Gene string `csv:"gene"`
+}
+
+func gene(a Annotation) string { return a.Gene }
+
+func TopGenes(path string) IOE.IOEither[error, []Q.Frequency[string]] {
+    return F.Pipe1(
+        Q.LoadFile[Annotation](path, Q.AllowExtraColumns()),
+        IOE.Map[error](F.Flow2(
+            Q.Frequencies(gene),
+            Q.Take[Q.Frequency[string]](2),
+        )),
+    )
+}
+
+// TopGenes("rowq/testdata/annotations.csv") yields
+// [{sadA 2} {acaA 2}] when the IOEither runs.
+```
+
+`LoadFile` reopens the file on each run. `ReadFile` and `ReadCSV` return
+`Either[error, []T]` immediately. All three hold the typed rows in memory.
+Headers match exported field names or `csv` tags exactly. Use
+`AllowExtraColumns` to read a subset, `WithHeaders` for headerless input,
+and `WithDelimiter('\t')` for TSV. Empty cells and `WithNullValues` markers
+decode to nil for pointer fields. A conversion failure returns a
+`*Q.CellError` with the physical line, column number and header name.
+
+`GroupBy` keeps whole rows in encounter order. `CollectBy` projects a value
+per row, `CountBy` counts without keeping groups, and `FoldBy` initializes
+an accumulator per key. Use stable `OrderBy` with `Asc` and `Desc` before
+`DistinctBy` to choose which row to keep.
 
 ### Endomorphism builders
 
@@ -771,7 +821,7 @@ Opt out with `// fp-go:allow-local-pipe-closure <reason>`.
 ## Pipelines
 
 The fp-go-concepts examples chain multiple combinators with `F.Pipe` to
-build real-world flows. These four pipelines show loom functions composed
+build real-world flows. These five pipelines show loom functions composed
 across packages. Every snippet was verified to compile and its asserted
 output to hold before transcription.
 
@@ -889,6 +939,70 @@ ParseCustomers([]string{"1,Alice", "bad", "2,Bob", "3,Carol,Extra"})
 // []Customer{{ID:"1", Name:"Alice"}, {ID:"2", Name:"Bob"}}
 ```
 
+### Find missing publications
+
+The [annotations](rowq/testdata/annotations.csv) cite five publication IDs.
+Only four appear in the [publication table](rowq/testdata/publications.csv).
+Use `LeftJoin` to find missing IDs and `DistinctBy` to report each once.
+
+```go
+import (
+    A "github.com/IBM/fp-go/v2/array"
+    E "github.com/IBM/fp-go/v2/either"
+    F "github.com/IBM/fp-go/v2/function"
+    O "github.com/IBM/fp-go/v2/option"
+    T "github.com/IBM/fp-go/v2/tuple"
+
+    Q "github.com/dictyBase/fp-go-loom/rowq"
+)
+
+type Citation struct {
+    PMID int `csv:"pmid"`
+}
+
+type Reference = Q.Joined[Citation, O.Option[Citation]]
+
+func pmid(c Citation) int                  { return c.PMID }
+func cited(r Reference) int                { return r.Left.PMID }
+func paper(r Reference) O.Option[Citation] { return r.Right }
+
+var missing = F.Flow2(paper, O.IsNone[Citation])
+
+func missingIDs(rows, papers []Citation) []int {
+    return F.Pipe4(
+        rows,
+        Q.DistinctBy(pmid),
+        Q.LeftJoin(papers, pmid, pmid),
+        A.Filter(missing),
+        A.Map(cited),
+    )
+}
+
+func MissingPublications() E.Either[error, []int] {
+    return F.Pipe1(
+        E.SequenceT2(
+            Q.ReadFile[Citation](
+                "rowq/testdata/annotations.csv", Q.AllowExtraColumns(),
+            ),
+            Q.ReadFile[Citation](
+                "rowq/testdata/publications.csv", Q.AllowExtraColumns(),
+            ),
+        ),
+        E.Map[error](T.Tupled2(missingIDs)),
+    )
+}
+
+// MissingPublications() yields Right([104]).
+```
+
+Both joins index the right slice once and preserve left order, then right
+order within each match. Repeated keys produce every matching pair.
+`InnerJoin` returns only matches. `LeftJoin` keeps unmatched rows with
+`None`, so a matched zero value remains distinguishable as `Some`.
+
+Run the [executable examples](rowq/example_test.go) with
+`go test -v -run '^Example' ./rowq`.
+
 ### Password strength classification
 
 `predstrings.ContainsRuneClass` and `predord.MinStrLen`/`MaxStrLen` compose
@@ -968,6 +1082,16 @@ ClassifyPassword("Password123") // "strong"
 │   └── strings/
 │       ├── strings.go         # LastIndexOf, HasSuffix, HasAtSign, ...
 │       └── strings_test.go
+├── rowq/
+│   ├── csv.go                 # ReadCSV, ReadFile, LoadFile
+│   ├── options.go             # CSV reader options
+│   ├── schema.go              # Column binding and validation
+│   ├── cell.go                # Typed conversion and CellError
+│   ├── query.go               # GroupBy, FoldBy, DistinctBy, Take
+│   ├── order.go               # OrderBy, Frequencies
+│   ├── join.go                # InnerJoin, LeftJoin
+│   ├── example_test.go        # Gene and publication queries
+│   └── testdata/              # Synthetic CSV files
 ├── strutils/
 │   ├── strutils.go            # JoinStrings
 │   ├── monoid.go              # separator monoids, Wrap, MapNonEmpty, ConcatFields
