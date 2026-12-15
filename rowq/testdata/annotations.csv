@@ -1,0 +1,6 @@
+id,gene,term,evidence,pmid
+1,sadA,T1,IDA,101
+2,acaA,T2,IMP,102
+3,sadA,T3,IMP,103
+4,carA,T4,IDA,104
+5,acaA,T5,IDA,105
