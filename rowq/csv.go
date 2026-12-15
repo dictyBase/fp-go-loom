@@ -19,7 +19,6 @@ import (
 	P "github.com/IBM/fp-go/v2/predicate"
 	TR "github.com/IBM/fp-go/v2/tailrec"
 
-	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
 	predord "github.com/dictyBase/fp-go-loom/predicate/ord"
 )
 
@@ -50,44 +49,20 @@ var (
 	))
 )
 
-// LoadFile opens and closes path on each run. The full typed
-// dataset is held in memory. Errors retain the path and cause.
-func LoadFile[T any](
+// ReadCSV returns a lazy file read. Each run opens path, decodes
+// the rows into memory and closes the file. Column names match
+// exported fields or csv tags exactly. Use csv:"-" to skip a field.
+// An error discards partial rows and preserves the path and cause.
+func ReadCSV[T any](
 	path string,
 	opts ...Option,
 ) IOE.IOEither[error, []T] {
 	return F.Pipe4(
 		opts,
 		configure,
-		F.Bind1of2(load[T, *os.File]),
+		F.Bind1of2(decodeFile[T]),
 		IOEF.Read[[]T](IOEF.Open(path)),
 		IOE.MapLeft[[]T](FPERR.OnError("%s", path)),
-	)
-}
-
-// ReadFile runs LoadFile immediately and returns the result.
-func ReadFile[T any](
-	path string,
-	opts ...Option,
-) E.Either[error, []T] {
-	return F.Pipe1(
-		LoadFile[T](path, opts...),
-		ioeutils.ToEither[error, []T],
-	)
-}
-
-// ReadCSV decodes src into structs without closing it. Column
-// names match exported fields or csv tags exactly. A "-" tag
-// skips a field. A failure discards all previously decoded rows.
-func ReadCSV[T any](
-	src io.Reader,
-	opts ...Option,
-) E.Either[error, []T] {
-	return F.Pipe3(
-		opts,
-		configure,
-		F.Bind2nd(load[T, io.Reader], src),
-		ioeutils.ToEither[error, []T],
 	)
 }
 
@@ -144,10 +119,10 @@ func readHeader(
 	)
 }
 
-// load brackets schema binding between the header and data reads.
-func load[T any, Src io.Reader](
+// decodeFile configures a fresh parser for each open file.
+func decodeFile[T any](
 	cfg config,
-	src Src,
+	src *os.File,
 ) IOE.IOEither[error, []T] {
 	return F.Pipe4(
 		io.Reader(src),

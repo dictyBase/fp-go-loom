@@ -4,14 +4,12 @@ import (
 	"fmt"
 
 	A "github.com/IBM/fp-go/v2/array"
-	E "github.com/IBM/fp-go/v2/either"
 	F "github.com/IBM/fp-go/v2/function"
 	IO "github.com/IBM/fp-go/v2/io"
 	IOE "github.com/IBM/fp-go/v2/ioeither"
 	O "github.com/IBM/fp-go/v2/option"
 	T "github.com/IBM/fp-go/v2/tuple"
 
-	ioeutils "github.com/dictyBase/fp-go-loom/ioeitherutils"
 	predord "github.com/dictyBase/fp-go-loom/predicate/ord"
 	Q "github.com/dictyBase/fp-go-loom/rowq"
 )
@@ -44,15 +42,25 @@ var isIDA = F.Flow2(evidence, predord.StrEq("IDA"))
 
 func display[T any](value T) string { return fmt.Sprint(value) }
 
-func ExampleLoadFile() {
-	F.Pipe5(
-		Q.LoadFile[annotation](annotations),
+// printResult formats either outcome before writing it once.
+func printResult[T any](
+	result IOE.IOEither[error, T],
+) IO.IO[string] {
+	return F.Pipe3(
+		result,
+		IOE.Map[error](display[T]),
+		IOE.GetOrElseOf(error.Error),
+		IO.Chain(IO.Printf[string]("%s\n")),
+	)
+}
+
+func ExampleReadCSV() {
+	F.Pipe3(
+		Q.ReadCSV[annotation](annotations),
 		IOE.Map[error](
 			F.Flow2(A.Filter(isIDA), Q.CollectBy(gene, term)),
 		),
-		ioeutils.ToEither[error, map[string][]string],
-		E.Fold(error.Error, display[map[string][]string]),
-		IO.Printf[string]("%s\n"),
+		printResult[map[string][]string],
 		IO.Run[string],
 	)
 	// Output:
@@ -60,17 +68,16 @@ func ExampleLoadFile() {
 }
 
 func ExampleDistinctBy() {
-	F.Pipe4(
-		Q.ReadFile[annotation](annotations),
-		E.Map[error](
+	F.Pipe3(
+		Q.ReadCSV[annotation](annotations),
+		IOE.Map[error](
 			F.Flow3(
 				Q.OrderBy(Q.Desc(pmid)),
 				Q.DistinctBy(gene),
 				A.Map(pmid),
 			),
 		),
-		E.Fold(error.Error, display[[]int]),
-		IO.Printf[string]("%s\n"),
+		printResult[[]int],
 		IO.Run[string],
 	)
 	// Output:
@@ -84,10 +91,10 @@ type (
 )
 
 // sampleTables keeps both CSV reads in the same error channel.
-func sampleTables() E.Either[error, tables] {
-	return E.SequenceT2(
-		Q.ReadFile[annotation](annotations),
-		Q.ReadFile[publication](publications),
+func sampleTables() IOE.IOEither[error, tables] {
+	return IOE.SequenceT2(
+		Q.ReadCSV[annotation](annotations),
+		Q.ReadCSV[publication](publications),
 	)
 }
 
@@ -103,11 +110,10 @@ func titles(rows []annotation, papers []publication) []string {
 }
 
 func ExampleInnerJoin() {
-	F.Pipe4(
+	F.Pipe3(
 		sampleTables(),
-		E.Map[error](T.Tupled2(titles)),
-		E.Fold(error.Error, display[[]string]),
-		IO.Printf[string]("%s\n"),
+		IOE.Map[error](T.Tupled2(titles)),
+		printResult[[]string],
 		IO.Run[string],
 	)
 	// Output:
@@ -136,11 +142,10 @@ func missingIDs(rows []annotation, papers []publication) []int {
 }
 
 func ExampleLeftJoin() {
-	F.Pipe4(
+	F.Pipe3(
 		sampleTables(),
-		E.Map[error](T.Tupled2(missingIDs)),
-		E.Fold(error.Error, display[[]int]),
-		IO.Printf[string]("%s\n"),
+		IOE.Map[error](T.Tupled2(missingIDs)),
+		printResult[[]int],
 		IO.Run[string],
 	)
 	// Output:

@@ -48,9 +48,10 @@ func TestGroupBy(t *testing.T) {
 		E.Of[error](
 			map[string]int{sadA: 2, acaA: 2, carA: 1},
 		),
-		F.Pipe1(
-			Q.ReadFile[annotation](annotations),
-			E.Map[error](Q.CountBy(gene)),
+		F.Pipe2(
+			Q.ReadCSV[annotation](annotations),
+			IOE.Map[error](Q.CountBy(gene)),
+			ioeutils.ToEither[error, map[string]int],
 		),
 	)
 	require.Equal(t, E.Of[error](map[string][]string{
@@ -60,15 +61,16 @@ func TestGroupBy(t *testing.T) {
 		),
 		acaA: A.From("T5", "T2"),
 		carA: A.Of("T4"),
-	}), F.Pipe1(
-		Q.ReadFile[annotation](annotations),
-		E.Map[error](
+	}), F.Pipe2(
+		Q.ReadCSV[annotation](annotations),
+		IOE.Map[error](
 			F.Flow3(
 				Q.OrderBy(Q.Asc(gene), Q.Desc(pmid)),
 				Q.GroupBy(gene),
 				R.Map[string](A.Map(term)),
 			),
 		),
+		ioeutils.ToEither[error, map[string][]string],
 	))
 }
 
@@ -82,8 +84,11 @@ func TestFoldBy(t *testing.T) {
 		E.Of[error](
 			map[string]int{sadA: 4, acaA: 7, carA: 4},
 		),
-		F.Pipe1(Q.ReadFile[annotation](annotations),
-			E.Map[error](Q.FoldBy(gene, F.Zero[int], sumID))),
+		F.Pipe2(
+			Q.ReadCSV[annotation](annotations),
+			IOE.Map[error](Q.FoldBy(gene, F.Zero[int], sumID)),
+			ioeutils.ToEither[error, map[string]int],
+		),
 	)
 	require.Equal(
 		t,
