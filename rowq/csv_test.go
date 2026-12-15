@@ -22,8 +22,9 @@ import (
 )
 
 type (
-	small int8
-	item  struct {
+	small        int8
+	ExportedBase struct{ ID int }
+	item         struct {
 		Name string
 		N    small `csv:"n"`
 		Skip []int `csv:"-"`
@@ -252,6 +253,71 @@ func TestSchema(t *testing.T) {
 	require.True(
 		t,
 		E.IsLeft(fixture[struct{}](t, "A")),
+	)
+}
+
+func TestEmbeddedStructs(t *testing.T) {
+	t.Parallel()
+	type base struct{ ID int }
+	type embedded struct {
+		base
+		Name string
+	}
+	type embeddedExported struct {
+		ExportedBase
+		Name string
+	}
+	type embeddedExportedPtr struct {
+		*ExportedBase
+		Name string
+	}
+	type skippedEmbedded struct {
+		ExportedBase `       csv:"-"`
+		Name         string
+	}
+	type embeddedTime struct {
+		time.Time
+	}
+	type embeddedTimePtr struct {
+		*time.Time
+	}
+	require.True(
+		t,
+		E.IsRight(fixture[embedded](t, "Name\nalice")),
+	)
+	require.ErrorContains(
+		t,
+		E.ToError(fixture[embeddedExported](t, "Name\nalice")),
+		"embedded struct",
+	)
+	require.ErrorContains(
+		t,
+		E.ToError(
+			fixture[embeddedExportedPtr](t, "Name\nalice"),
+		),
+		"embedded struct",
+	)
+	require.True(
+		t,
+		E.IsRight(fixture[skippedEmbedded](t, "Name\nalice")),
+	)
+	require.True(
+		t,
+		E.IsRight(
+			fixture[embeddedTime](
+				t,
+				"Time\n2026-01-01T00:00:00Z",
+			),
+		),
+	)
+	require.True(
+		t,
+		E.IsRight(
+			fixture[embeddedTimePtr](
+				t,
+				"Time\n2026-01-01T00:00:00Z",
+			),
+		),
 	)
 }
 

@@ -1,7 +1,6 @@
 package rowq
 
 import (
-	"encoding/csv"
 	"fmt"
 	"reflect"
 	"slices"
@@ -9,13 +8,11 @@ import (
 
 	A "github.com/IBM/fp-go/v2/array"
 	E "github.com/IBM/fp-go/v2/either"
-	En "github.com/IBM/fp-go/v2/endomorphism"
 	FPERR "github.com/IBM/fp-go/v2/errors"
 	F "github.com/IBM/fp-go/v2/function"
 	N "github.com/IBM/fp-go/v2/number"
 	L "github.com/IBM/fp-go/v2/optics/lens"
 	O "github.com/IBM/fp-go/v2/option"
-	PR "github.com/IBM/fp-go/v2/pair"
 	P "github.com/IBM/fp-go/v2/predicate"
 	S "github.com/IBM/fp-go/v2/string"
 
@@ -30,9 +27,21 @@ type column struct {
 	index    int
 	position int
 	parse    decoder
+	fieldPos func(int) (int, int)
 }
 
-type record = PR.Pair[*csv.Reader, []string]
+type (
+	rowTarget struct {
+		cells []string
+		ptr   reflect.Value
+	}
+	rowStep = E.Kleisli[error, rowTarget, rowTarget]
+	rowPlan struct {
+		rowType reflect.Type
+		steps   []rowStep
+	}
+	rowDecoder[T any] = E.Kleisli[error, []string, T]
+)
 
 var (
 	name = L.MakeLens(
@@ -51,6 +60,47 @@ var (
 		func(x column) decoder { return x.parse },
 		func(x column, v decoder) column { x.parse = v; return x },
 	)
+	colPos = L.MakeLens(
+		func(x column) func(int) (int, int) {
+			return x.fieldPos
+		},
+		func(
+			x column,
+			v func(int) (int, int),
+		) column {
+			x.fieldPos = v
+			return x
+		},
+	)
+
+	rtCells = L.MakeLens(
+		func(x rowTarget) []string { return x.cells },
+		func(x rowTarget, v []string) rowTarget {
+			x.cells = v
+			return x
+		},
+	)
+	rtPtr = L.MakeLens(
+		func(x rowTarget) reflect.Value { return x.ptr },
+		func(x rowTarget, v reflect.Value) rowTarget {
+			x.ptr = v
+			return x
+		},
+	)
+	planType = L.MakeLens(
+		func(x rowPlan) reflect.Type { return x.rowType },
+		func(x rowPlan, v reflect.Type) rowPlan {
+			x.rowType = v
+			return x
+		},
+	)
+	planSteps = L.MakeLens(
+		func(x rowPlan) []rowStep { return x.steps },
+		func(x rowPlan, v []rowStep) rowPlan {
+			x.steps = v
+			return x
+		},
+	)
 
 	blank   = F.Flow2(strings.TrimSpace, S.IsEmpty)
 	ignored = F.Flow2(columnName, predord.StrEq("-"))
@@ -58,7 +108,25 @@ var (
 		reflect.StructField.IsExported,
 		P.And(P.Not(ignored)),
 	)
+	elemOrSelf = F.Pipe1(
+		isPointer,
+		P.Fold(F.Identity[reflect.Type], reflect.Type.Elem),
+	)
+	fieldElemType    = F.Flow2(fieldType, elemOrSelf)
+	isEmbeddedStruct = F.Pipe2(
+		isAnonymousField,
+		P.And(F.Flow2(fieldElemType, isStruct)),
+		P.And(P.Not(F.Flow2(fieldElemType, isText))),
+	)
 )
+
+func isAnonymousField(f reflect.StructField) bool {
+	return f.Anonymous
+}
+
+func fieldType(f reflect.StructField) reflect.Type {
+	return f.Type
+}
 
 // columnName defaults an empty tag to the exported field name.
 func columnName(f reflect.StructField) string {
@@ -93,7 +161,31 @@ func duplicate(
 	f Frequency[string],
 ) E.Either[error, []string] {
 	return E.Left[[]string](
-		fmt.Errorf("duplicate %s %q", label, f.Value),
+		fmt.Errorf("duplicate %s %q", label, f.value()),
+	)
+}
+
+func embeddedError(
+	f reflect.StructField,
+) E.Either[error, []reflect.StructField] {
+	return E.Left[[]reflect.StructField](
+		fmt.Errorf(
+			"embedded struct %q is not supported",
+			f.Name,
+		),
+	)
+}
+
+func rejectEmbedded(
+	fields []reflect.StructField,
+) E.Either[error, []reflect.StructField] {
+	return F.Pipe2(
+		fields,
+		A.FindFirst(isEmbeddedStruct),
+		O.Fold(
+			F.Constant(E.Of[error](fields)),
+			embeddedError,
+		),
 	)
 }
 
@@ -118,7 +210,7 @@ func fieldsOf(t reflect.Type) []reflect.StructField {
 func schema(
 	t reflect.Type,
 ) E.Either[error, []reflect.StructField] {
-	return F.Pipe4(
+	return F.Pipe5(
 		t,
 		E.FromPredicate(isStruct, invalidType),
 		E.Map[error](fieldsOf),
@@ -128,6 +220,7 @@ func schema(
 				"no CSV fields",
 			),
 		),
+		E.Chain(rejectEmbedded),
 		E.ChainFirst(
 			F.Flow2(
 				A.Map(columnName),
@@ -155,20 +248,24 @@ func validateHeaders(names []string) E.Either[error, []string] {
 
 // resolveParser binds one converter to the field's concrete type.
 func resolveParser(t reflect.Type) E.Either[error, decoder] {
-	return F.Pipe3(
+	return F.Pipe2(
 		t,
 		parserFor,
-		E.FromOption[parser](
+		E.FromOption[decoder](
 			F.Constant(
 				fmt.Errorf("unsupported type %v", t),
 			),
 		),
-		E.Map[error](
-			F.Bind2nd(
-				F.Bind1st[reflect.Type, string, decoded],
-				t,
-			),
-		),
+	)
+}
+
+func makeNullSpec(cfg config, t reflect.Type) nullSpec {
+	isNull := null.Get(cfg)
+	zero := reflect.Zero(t)
+	return F.Pipe2(
+		nullSpec{},
+		specIsNull.Set(isNull),
+		specZero.Set(zero),
 	)
 }
 
@@ -177,11 +274,11 @@ func pointerParser(
 	cfg config,
 	t reflect.Type,
 ) E.Either[error, decoder] {
-	return F.Pipe3(t, reflect.Type.Elem, resolveParser,
-		E.Map[error](F.Pipe1(
-			PR.MakePair(cfg, t),
-			PR.Paired(F.Bind12of3(nullable)),
-		)),
+	return F.Pipe3(
+		t,
+		reflect.Type.Elem,
+		resolveParser,
+		E.Map[error](F.Bind1st(nullable, makeNullSpec(cfg, t))),
 	)
 }
 
@@ -235,9 +332,12 @@ func locate(names []string, c column) E.Either[error, int] {
 	)
 }
 
-// bind rejects unconsumed headers after all required columns match.
-func bind[T any](cfg config) E.Either[error, []column] {
-	return F.Pipe5(
+// compile binds the schema once and returns a typed row decoder.
+func compile[T any](
+	fieldPos func(int) (int, int),
+	cfg config,
+) E.Either[error, rowDecoder[T]] {
+	return F.Pipe8(
 		cfg,
 		headers.Get,
 		validateHeaders,
@@ -255,6 +355,9 @@ func bind[T any](cfg config) E.Either[error, []column] {
 			),
 			F.Bind1st(unexpected, headers.Get(cfg)),
 		),
+		E.Map[error](A.Map(F.Bind1st(makeRowStep, fieldPos))),
+		E.Map[error](makeRowPlan[T]),
+		E.Map[error](F.Curry2(decode[T])),
 	)
 }
 
@@ -282,9 +385,10 @@ func unknownHeader(s string) error {
 }
 
 // conversionError preserves physical line positions for multiline fields.
-func conversionError(r *csv.Reader, c column, err error) error {
+func conversionError(c column, err error) error {
 	pos := position.Get(c)
-	line, _ := r.FieldPos(pos)
+	fieldPos := colPos.Get(c)
+	line, _ := fieldPos(pos)
 	return F.Pipe5(
 		CellError{},
 		lineNumber.Set(line),
@@ -295,53 +399,76 @@ func conversionError(r *csv.Reader, c column, err error) error {
 	)
 }
 
-// setField writes only the lens's private copy of the destination.
-func setField[T any](i int, dst T, v reflect.Value) T {
-	reflect.ValueOf(&dst).Elem().Field(i).Set(v)
+func setValue(dst, v reflect.Value) reflect.Value {
+	dst.Set(v)
 	return dst
 }
 
-func getField[T any](
-	i int,
-	dst T,
-) reflect.Value {
-	return reflect.ValueOf(dst).Field(i)
-}
-
-// cell produces one typed edit, retaining column context on failure.
-func cell[T any](
-	row record,
+// writeCell converts one CSV cell and stores it in the row target.
+func writeCell(
 	c column,
-) E.Either[error, En.Endomorphism[T]] {
-	return F.Pipe3(
-		PR.Tail(row)[position.Get(c)],
+	rt rowTarget,
+) E.Either[error, rowTarget] {
+	idx := index.Get(c)
+	field := rtPtr.Get(rt).Elem().Field(idx)
+	return F.Pipe4(
+		rtCells.Get(rt)[position.Get(c)],
 		parse.Get(c),
-		E.MapLeft[reflect.Value](
-			F.Pipe1(
-				PR.MakePair(PR.Head(row), c),
-				PR.Paired(F.Bind12of3(conversionError)),
-			),
-		),
-		E.Map[error](
-			L.MakeLens(
-				F.Bind1st(getField[T], index.Get(c)),
-				F.Pipe1(
-					index.Get(c),
-					F.Bind1of3(setField[T]),
-				),
-			).Set,
-		),
+		E.MapLeft[reflect.Value](F.Bind1st(conversionError, c)),
+		E.Map[error](F.Bind1st(setValue, field)),
+		E.MapTo[error, reflect.Value](rt),
 	)
 }
 
-// decode applies the edits only after all cells have converted.
-func decode[T any](
-	cols []column,
-	row record,
-) E.Either[error, T] {
+func makeRowStep(
+	fieldPos func(int) (int, int),
+	c column,
+) rowStep {
 	return F.Pipe2(
-		cols,
-		E.TraverseArray(F.Bind1st(cell[T], row)),
-		E.Map[error](En.Reduce[T]),
+		c,
+		colPos.Set(fieldPos),
+		F.Curry2(writeCell),
+	)
+}
+
+func makeRowPlan[T any](steps []rowStep) rowPlan {
+	rowType := reflect.TypeFor[T]()
+	return F.Pipe2(
+		rowPlan{},
+		planType.Set(rowType),
+		planSteps.Set(steps),
+	)
+}
+
+func makeRowTarget(
+	rowType reflect.Type,
+	cells []string,
+) rowTarget {
+	ptr := reflect.New(rowType)
+	return F.Pipe2(
+		rowTarget{},
+		rtCells.Set(cells),
+		rtPtr.Set(ptr),
+	)
+}
+
+func extractRow[T any](rt rowTarget) T {
+	return *rtPtr.Get(rt).Interface().(*T)
+}
+
+// decode allocates one destination T per row and fills it once.
+func decode[T any](
+	plan rowPlan,
+	cells []string,
+) E.Either[error, T] {
+	rowType := planType.Get(plan)
+	rt := makeRowTarget(rowType, cells)
+	return F.Pipe2(
+		planSteps.Get(plan),
+		A.Reduce(
+			E.MonadChain[error, rowTarget, rowTarget],
+			E.Of[error](rt),
+		),
+		E.Map[error](extractRow[T]),
 	)
 }
