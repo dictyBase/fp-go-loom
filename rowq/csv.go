@@ -26,13 +26,7 @@ const bom = "\xef\xbb\xbf"
 type batch[T any] = TR.Trampoline[[]T, []T]
 
 var (
-	isEOF = F.Bind2nd(errors.Is, io.EOF)
-	// Only EOF from the reader ends a dataset. A decoder can also
-	// report EOF, which must remain a conversion failure.
-	finishRead = F.Pipe1(isEOF, P.Fold(
-		IOE.Left[O.Option[[]string], error],
-		F.Constant1[error](IOE.Of[error](O.None[[]string]())),
-	))
+	isEOF       = F.Bind2nd(errors.Is, io.EOF)
 	headerError = F.Pipe1(
 		isEOF,
 		P.Fold(
@@ -45,6 +39,23 @@ var (
 	))
 )
 
+// recoverEOF maps io.EOF from the reader to fallback while keeping
+// every other error intact. A decoder can also report EOF, which
+// must remain a conversion failure.
+func recoverEOF[A any](
+	fallback A,
+	err error,
+) IOE.IOEither[error, A] {
+	return F.Pipe2(
+		err,
+		O.FromPredicate(isEOF),
+		O.Fold(
+			F.Constant(IOE.Left[A](err)),
+			F.Constant1[error](IOE.Of[error](fallback)),
+		),
+	)
+}
+
 // ReadCSV returns a lazy file read. Each run opens path, decodes
 // the rows into memory and closes the file. Column names match
 // exported fields or csv tags exactly. Use csv:"-" to skip a field.
@@ -56,7 +67,7 @@ func ReadCSV[T any](
 	return F.Pipe4(
 		opts,
 		configure,
-		F.Bind1of2(decodeFile[T]),
+		F.Bind1of2(decodeReader[T, *os.File]),
 		IOEF.Read[[]T](IOEF.Open(path)),
 		IOE.MapLeft[[]T](FPERR.OnError("%s", path)),
 	)
@@ -70,15 +81,7 @@ func skipBOM(
 		len(bom),
 		IOE.Eitherize1(r.Peek),
 		IOE.OrElse(
-			F.Pipe1(
-				isEOF,
-				P.Fold(
-					IOE.Left[[]byte, error],
-					F.Constant1[error](
-						IOE.Of[error](A.Empty[byte]()),
-					),
-				),
-			),
+			F.Bind1st(recoverEOF[[]byte], A.Empty[byte]()),
 		),
 		IOE.Map[error](F.Flow2(B.ToString, bomLength)),
 		IOE.Chain(IOE.Eitherize1(r.Discard)),
@@ -86,15 +89,22 @@ func skipBOM(
 	)
 }
 
+func headerWidth(cfg config) int {
+	return F.Pipe2(cfg, headers.Get, A.Size[string])
+}
+
 // readerFor sets the record width explicitly for headerless
 // data. Otherwise encoding/csv infers it from the header.
 func readerFor(cfg config, src *bufio.Reader) *csv.Reader {
+	delim := comma.Get(cfg)
+	cmt := comment.Get(cfg)
+	cols := headerWidth(cfg)
 	return F.Pipe4(
 		io.Reader(src),
 		csv.NewReader,
-		F.Pipe2(cfg, comma.Get, separator.Set),
-		F.Pipe2(cfg, comment.Get, prefix.Set),
-		F.Pipe3(cfg, headers.Get, A.Size[string], width.Set),
+		separator.Set(delim),
+		prefix.Set(cmt),
+		width.Set(cols),
 	)
 }
 
@@ -115,10 +125,10 @@ func readHeader(
 	)
 }
 
-// decodeFile configures a fresh parser for each open file.
-func decodeFile[T any](
+// decodeReader configures a fresh parser for each input stream.
+func decodeReader[T any, R io.Reader](
 	cfg config,
-	src *os.File,
+	src R,
 ) IOE.IOEither[error, []T] {
 	return F.Pipe4(
 		io.Reader(src),
@@ -152,7 +162,12 @@ func readRow[T any](
 		r.Read,
 		IOE.TryCatchError[[]string],
 		IOE.Map[error](O.Some[[]string]),
-		IOE.OrElse(finishRead),
+		IOE.OrElse(
+			F.Bind1st(
+				recoverEOF[O.Option[[]string]],
+				O.None[[]string](),
+			),
+		),
 		IOE.ChainEitherK(O.Fold(
 			F.Constant(E.Of[error](O.None[T]())),
 			F.Flow2(dec, E.Map[error](O.Some[T])),
