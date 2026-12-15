@@ -68,7 +68,7 @@ go get github.com/dictyBase/fp-go-loom
 | `predicate/bytes` | `HasPositiveLen`, `IsNonEmpty` |
 | `predicate/strings` | `LastIndexOf`, `HasSuffix`, `ContainsRuneClass`, `HasAtSign`, `StrLenBetween` |
 | `predicate/fs` | `IsDir`, `IsRegular`, `IsDirInfo`, `IsRegularInfo` |
-| `rowq` | `ReadCSV`, `ReadFile`, `LoadFile`, `Option`, `WithHeaders`, `WithDelimiter`, `WithComment`, `WithNullValues`, `AllowExtraColumns`, `CellError`, `GroupBy`, `CollectBy`, `CountBy`, `FoldBy`, `Frequency`, `Frequencies`, `Asc`, `Desc`, `OrderBy`, `DistinctBy`, `Take`, `Joined`, `InnerJoin`, `LeftJoin` |
+| `rowq` | `ReadCSV`, `Option`, `WithHeaders`, `WithDelimiter`, `WithComment`, `WithNullValues`, `AllowExtraColumns`, `CellError`, `GroupBy`, `CollectBy`, `CountBy`, `FoldBy`, `Frequency`, `Frequencies`, `Asc`, `Desc`, `OrderBy`, `DistinctBy`, `Take`, `Joined`, `InnerJoin`, `LeftJoin` |
 | `strutils` | `JoinStrings`, `Space`, `Comma`, `Semicolon`, `Colon`, `Label`, `MiddleDot`, `EmDash`, `Newline`, `JoinSpace`, `JoinComma`, `JoinSemicolon`, `JoinMiddleDot`, `JoinLines`, `CollapseWhitespace`, `Wrap`, `Parens`, `Brackets`, `Quote`, `Period`, `MapNonEmpty`, `ConcatFields` |
 | `pipelinecheck` | `Check`, `Require`, `Config`, `Violation`, `Reporter`, `ModuleRoot`, `CheckBareIf`, `RequireBareIf`, `CheckNoIfErrInTryCatch`, `RequireNoIfErrInTryCatch`, `CheckNoHandRolledFileJoinInArrayMap`, `RequireNoHandRolledFileJoinInArrayMap`, `CheckNoNonRawTryCatchCallback`, `RequireNoNonRawTryCatchCallback`, `CheckSafePrintf`, `RequireSafePrintf`, `CheckRedundantFold`, `RequireNoRedundantFold`, `CheckTerminalEffect`, `RequireTerminalEffect`, `CheckTrivialDelegate`, `RequireTrivialDelegate`, `CheckNoImperativeLoop`, `RequireNoImperativeLoop`, `CheckNoImperativeBranch`, `RequireNoImperativeBranch`, `CheckNoDirectApply`, `RequireNoDirectApply`, `CheckNoNewPipe`, `RequireNoNewPipe`, `CheckNoBoolExpr`, `RequireNoBoolExpr`, `CheckNoFlap`, `RequireNoFlap`, `CheckNoPopulatedStruct`, `RequireNoPopulatedStruct`, `CheckNoLocalPipeClosure`, `RequireNoLocalPipeClosure`, `FunctionPkgPath`, `ArrayPkgPath`, `FilepathPkgPath`, `IOEitherPkgPath`, `IOPkgPath`, `EitherPkgPath`, `OptionPkgPath`, `EndomorphismPkgPath`, `DefaultAllowDirective`, `DefaultAllowAppliedSeedDirective`, `DefaultAllowBareIfDirective`, `DefaultAllowTryCatchIfErrDirective`, `DefaultAllowHandRolledFileJoinDirective`, `DefaultAllowNonRawTryCatchDirective`, `DefaultAllowUnsafePrintfDirective`, `DefaultAllowRedundantFoldDirective`, `DefaultAllowDuplicateTerminalDirective`, `DefaultAllowRecoveryAfterTerminalDirective`, `DefaultAllowTrivialDelegateDirective`, `DefaultAllowLoopDirective`, `DefaultAllowBranchDirective`, `DefaultAllowDirectApplyDirective`, `DefaultAllowNewPipeDirective`, `DefaultAllowBoolExprDirective`, `DefaultAllowFlapDirective`, `DefaultAllowPopulatedStructDirective`, `DefaultAllowLocalPipeClosureDirective`. All rules ignore generated source. |
 
@@ -125,7 +125,7 @@ func gene(a Annotation) string { return a.Gene }
 
 func TopGenes(path string) IOE.IOEither[error, []Q.Frequency[string]] {
     return F.Pipe1(
-        Q.LoadFile[Annotation](path, Q.AllowExtraColumns()),
+        Q.ReadCSV[Annotation](path, Q.AllowExtraColumns()),
         IOE.Map[error](F.Flow2(
             Q.Frequencies(gene),
             Q.Take[Q.Frequency[string]](2),
@@ -137,8 +137,8 @@ func TopGenes(path string) IOE.IOEither[error, []Q.Frequency[string]] {
 // [{sadA 2} {acaA 2}] when the IOEither runs.
 ```
 
-`LoadFile` reopens the file on each run. `ReadFile` and `ReadCSV` return
-`Either[error, []T]` immediately. All three hold the typed rows in memory.
+`ReadCSV[T](path, opts...)` returns an `IOEither[error, []T]`. Each run
+opens the file, decodes its rows into memory and closes it.
 Headers match exported field names or `csv` tags exactly. Use
 `AllowExtraColumns` to read a subset, `WithHeaders` for headerless input,
 and `WithDelimiter('\t')` for TSV. Empty cells and `WithNullValues` markers
@@ -948,8 +948,8 @@ Use `LeftJoin` to find missing IDs and `DistinctBy` to report each once.
 ```go
 import (
     A "github.com/IBM/fp-go/v2/array"
-    E "github.com/IBM/fp-go/v2/either"
     F "github.com/IBM/fp-go/v2/function"
+    IOE "github.com/IBM/fp-go/v2/ioeither"
     O "github.com/IBM/fp-go/v2/option"
     T "github.com/IBM/fp-go/v2/tuple"
 
@@ -978,21 +978,21 @@ func missingIDs(rows, papers []Citation) []int {
     )
 }
 
-func MissingPublications() E.Either[error, []int] {
+func MissingPublications() IOE.IOEither[error, []int] {
     return F.Pipe1(
-        E.SequenceT2(
-            Q.ReadFile[Citation](
+        IOE.SequenceT2(
+            Q.ReadCSV[Citation](
                 "rowq/testdata/annotations.csv", Q.AllowExtraColumns(),
             ),
-            Q.ReadFile[Citation](
+            Q.ReadCSV[Citation](
                 "rowq/testdata/publications.csv", Q.AllowExtraColumns(),
             ),
         ),
-        E.Map[error](T.Tupled2(missingIDs)),
+        IOE.Map[error](T.Tupled2(missingIDs)),
     )
 }
 
-// MissingPublications() yields Right([104]).
+// Running MissingPublications() yields Right([104]).
 ```
 
 Both joins index the right slice once and preserve left order, then right
@@ -1083,7 +1083,7 @@ ClassifyPassword("Password123") // "strong"
 │       ├── strings.go         # LastIndexOf, HasSuffix, HasAtSign, ...
 │       └── strings_test.go
 ├── rowq/
-│   ├── csv.go                 # ReadCSV, ReadFile, LoadFile
+│   ├── csv.go                 # Lazy ReadCSV
 │   ├── options.go             # CSV reader options
 │   ├── schema.go              # Column binding and validation
 │   ├── cell.go                # Typed conversion and CellError
