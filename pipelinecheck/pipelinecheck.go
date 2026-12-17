@@ -64,6 +64,11 @@
 //     file that imports fp-go, a struct composite literal with
 //     field values such as T{Field: val}. Start from T{} and
 //     populate fields with lens.Set in F.PipeN.
+//  17. Eitherizable TryCatch (CheckNoEitherizableTryCatch): an
+//     IOE.TryCatchError callback whose whole body returns a single
+//     standard-library call such as os.OpenFile(path, flags, mode).
+//     Wrap the call with IOE.EitherizeN in a package var and bind
+//     the fixed arguments with F.Bind*.
 //  16. Local pipe closure (CheckNoLocalPipeClosure): in a file
 //     that imports fp-go, a local func literal, local F.Flow*
 //     pipeline, split F.Pipe* seed, or local fp-go combinator
@@ -97,6 +102,7 @@
 //	// fp-go:allow-direct-apply <reason>
 //	// fp-go:allow-struct-literal <reason>
 //	// fp-go:allow-local-pipe-closure <reason>
+//	// fp-go:allow-eitherizable-trycatch <reason>
 //
 // Limitations: analysis is syntax-only (no go/types), so a shadowed
 // alias of a target package may false-positive and a dot import (import
@@ -218,6 +224,10 @@ const DefaultAllowHandRolledFileJoinDirective = "fp-go:allow-hand-rolled-file-jo
 // non-raw TryCatch rule when followed by a non-empty reason.
 const DefaultAllowNonRawTryCatchDirective = "fp-go:allow-non-raw-trycatch"
 
+// DefaultAllowEitherizableTryCatchDirective exempts a function from
+// the eitherizable TryCatch rule when followed by a non-empty reason.
+const DefaultAllowEitherizableTryCatchDirective = "fp-go:allow-eitherizable-trycatch"
+
 // DefaultAllowUnsafePrintfDirective exempts a function from the
 // safe-Printf rule when followed by a non-empty reason.
 const DefaultAllowUnsafePrintfDirective = "fp-go:allow-unsafe-printf"
@@ -287,6 +297,12 @@ type Config struct {
 	// non-raw TryCatch rule. Defaults to
 	// DefaultAllowNonRawTryCatchDirective.
 	AllowNonRawTryCatchDirective string
+
+	// AllowEitherizableTryCatchDirective exempts a function from the
+	// eitherizable TryCatch rule (used by
+	// CheckNoEitherizableTryCatch). Defaults to
+	// DefaultAllowEitherizableTryCatchDirective when empty.
+	AllowEitherizableTryCatchDirective string
 
 	// AllowUnsafePrintfDirective exempts a function from the
 	// safe-Printf rule (used by CheckSafePrintf).
@@ -569,6 +585,50 @@ func RequireNoNonRawTryCatchCallback(r Reporter, cfg Config) {
 	}
 }
 
+// CheckNoEitherizableTryCatch scans cfg.Roots and returns every
+// IOE.TryCatchError callback whose whole body returns one
+// standard-library call. IOE.EitherizeN wraps such a call directly.
+// cfg.AllowEitherizableTryCatchDirective exempts a function
+// (defaults to DefaultAllowEitherizableTryCatchDirective).
+func CheckNoEitherizableTryCatch(cfg Config) ([]Violation, error) {
+	cfg = withDefaults(cfg)
+	parsed, err := parseAll(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var violations []Violation
+	for _, p := range parsed {
+		if p.generated {
+			continue
+		}
+		aliases := ioeitherAliases(p.f)
+		if len(aliases) == 0 {
+			continue
+		}
+		violations = append(violations,
+			checkNoEitherizableTryCatch(
+				p.fset,
+				p.f,
+				aliases,
+				cfg.AllowEitherizableTryCatchDirective,
+			)...)
+	}
+	return violations, nil
+}
+
+// RequireNoEitherizableTryCatch runs CheckNoEitherizableTryCatch and
+// fails r on every violation or scan error.
+func RequireNoEitherizableTryCatch(r Reporter, cfg Config) {
+	r.Helper()
+	vs, err := CheckNoEitherizableTryCatch(cfg)
+	if err != nil {
+		r.Fatalf("pipelinecheck: %v", err)
+	}
+	for _, v := range vs {
+		r.Errorf("%s", v)
+	}
+}
+
 // RequireNoIfErrInTryCatch runs CheckNoIfErrInTryCatch and fails r on
 // every violation or scan error.
 func RequireNoIfErrInTryCatch(r Reporter, cfg Config) {
@@ -832,6 +892,8 @@ func withDefaults(cfg Config) Config {
 		DefaultAllowHandRolledFileJoinDirective)
 	applyDefault(&cfg.AllowNonRawTryCatchDirective,
 		DefaultAllowNonRawTryCatchDirective)
+	applyDefault(&cfg.AllowEitherizableTryCatchDirective,
+		DefaultAllowEitherizableTryCatchDirective)
 	applyDefault(&cfg.AllowUnsafePrintfDirective,
 		DefaultAllowUnsafePrintfDirective)
 	applyDefault(&cfg.AllowRedundantFoldDirective,
