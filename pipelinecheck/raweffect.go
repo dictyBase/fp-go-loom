@@ -28,7 +28,7 @@ func checkNoNonRawTryCatchCallback(
 			return true
 		}
 		sel := pipeSelector(call.Fun)
-		if sel == nil || sel.Sel.Name != "TryCatchError" ||
+		if sel == nil || sel.Sel.Name != tryCatchErrorName ||
 			!isFunctionAlias(sel.X, aliases) {
 			return true
 		}
