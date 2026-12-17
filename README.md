@@ -1229,6 +1229,38 @@ func TestNoLocalPipeClosure(t *testing.T) {
 
 Opt out with `// fp-go:allow-local-pipe-closure <reason>`.
 
+#### Eitherizable-TryCatch rule
+
+`RequireNoEitherizableTryCatch` flags an `IOE.TryCatchError` callback
+whose whole body returns one standard-library call. `IOE.EitherizeN`
+wraps such a call directly, so the callback only adds a closure.
+
+```go
+// flagged
+func openLog(path string) IOE.IOEither[error, *os.File] {
+	return IOE.TryCatchError(func() (*os.File, error) {
+		return os.OpenFile(path, logFlags, logMode)
+	})
+}
+
+// clean
+var openLog = F.Bind23of3(IOE.Eitherize3(os.OpenFile))(logFlags, logMode)
+```
+
+A method call on a client value, a local function call, a call to a
+third-party package, and a body with more than one statement stay
+clean.
+
+```go
+func TestNoEitherizableTryCatch(t *testing.T) {
+	pipelinecheck.RequireNoEitherizableTryCatch(
+		t, pipelinecheck.Config{Roots: []string{"."}},
+	)
+}
+```
+
+Opt out with `// fp-go:allow-eitherizable-trycatch <reason>`.
+
 ## Pipelines
 
 The fp-go-concepts examples chain multiple combinators with `F.Pipe` to

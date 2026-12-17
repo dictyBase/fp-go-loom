@@ -28,7 +28,7 @@ func checkNoIfErrInTryCatch(
 			return true
 		}
 		sel := pipeSelector(call.Fun)
-		if sel == nil || sel.Sel.Name != "TryCatchError" {
+		if sel == nil || sel.Sel.Name != tryCatchErrorName {
 			return true
 		}
 		if !isFunctionAlias(sel.X, aliases) {
