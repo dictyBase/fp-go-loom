@@ -4,9 +4,12 @@
 [![CI/CD](https://github.com/dictyBase/fp-go-loom/actions/workflows/ci.yml/badge.svg?branch=develop)](https://github.com/dictyBase/fp-go-loom/actions/workflows/ci.yml?branch=develop)
 [![License](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 
-Reusable [fp-go v2](https://github.com/IBM/fp-go) combinators for typed row
-queries, predicates, ord/eq instances, parsing, option pattern matching,
+Reusable [fp-go v2](https://github.com/IBM/fp-go) combinators for predicates,
+ord/eq instances, parsing, option pattern matching,
 and IOEither/Either conversion.
+
+Use the [`rowq` package](#typed-row-queries-rowq) to read CSV files and
+group, sort, or join typed Go slices.
 
 ## Table of Contents
 
@@ -213,11 +216,15 @@ name(Author{Last: "Jones"})                // "Jones"
 
 ### Typed row queries (rowq)
 
-The `rowq` package treats a Go slice as a table.
+`rowq` lives in the `rowq/` directory of the fp-go-loom module. Import
+`github.com/dictyBase/fp-go-loom/rowq` after adding the module as shown in
+[Install](#install). There is no separate module to install.
+
+A Go slice is the input table.
 A key function, `func(T) K`, selects a group key, an order key, or a join key from each row.
 Every query is data-last and composes with `F.Pipe` and `F.Flow`.
 You can run the same query on CSV rows or on a slice in memory.
-Each query returns a shallow copy and does not modify the input slice.
+Queries leave the input slice unchanged. Aggregations return maps or summary rows.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="rowq/docs/rowq-read-shape-dark.svg">
@@ -240,7 +247,14 @@ Headers match exported field names or `csv` struct tags accurately, independent 
 By default, every header in the file must map to a struct field, and an unexpected column returns an error.
 With `AllowExtraColumns()`, `ReadCSV` ignores unmapped columns, but the file must still contain all mapped fields.
 
-This example reads [annotations.csv](rowq/testdata/annotations.csv), filters for `IDA` rows, and collects terms by gene.
+To try the executable examples, run `go test -v -run '^Example' ./rowq`
+from the repository root. The first example in
+[`rowq/example_test.go`](rowq/example_test.go) executes the query and
+checks its output.
+
+This snippet shows how to build that query: read
+[`annotations.csv`](rowq/testdata/annotations.csv), filter for `IDA`
+rows, and collect terms by gene:
 
 ```go
 import (
@@ -640,8 +654,6 @@ func MissingPMIDs(
 // JoinedTitles -> [Study A Study B Study C Study E]
 // MissingPMIDs -> [104]
 ```
-
-Run all executable examples in [rowq/example_test.go](rowq/example_test.go) and [rowq/pipeline_example_test.go](rowq/pipeline_example_test.go) with `go test -v -run '^Example' ./rowq`.
 
 ### Either & error handling
 
